@@ -34,6 +34,10 @@ const fields = {
   divergence_s_inv:["散度","s⁻¹",1],mean_speed_m_s:["平均速度的模","m/s"],
   total_k_m2_s2:["总波动能","m²/s²"],residual_k_m2_s2:["跨拍残差能","m²/s²"],
   coherent_k_m2_s2:["相干波动能","m²/s²"],
+  mean_pressure_Pa:["平均压力","Pa"],
+  total_pressure_rms_Pa:["压力波动 RMS","Pa"],
+  coherent_pressure_rms_Pa:["相干压力 RMS","Pa"],
+  residual_pressure_rms_Pa:["跨拍压力残差 RMS","Pa"],
   residual_intensity:["跨拍残差强度","比值",0,"residual_intensity_valid"],
   total_intensity:["总波动强度","比值",0,"total_intensity_valid"],
   reference_production_m2_s3:["参考域生产率","m²/s³",1],
@@ -41,12 +45,36 @@ const fields = {
   TAWSS_Pa:["时间平均壁面剪切应力","Pa"],OSI:["振荡剪切指数","无量纲",0,"OSI_defined"],
   RRT_Pa_inv:["相对停留时间","Pa⁻¹",0,"RRT_finite"]
 };
-const labels = {flow:"瞬时流场",stats:"波动与湍流",pod:"POD",spod:"SPOD",wall:"壁面剪切",sections:"截面波形"};
+const components={};
+function component(source,i,size,name,unit,diverging=0,mask=null,multiplier=1){
+  const k=source+"_"+i+"_"+unit;
+  components[k]={source,i,size,multiplier};
+  fields[k]=[name,unit,diverging,mask];
+}
+for(const [prefix,label] of [["residual_","跨拍残差"],["total_","总波动"]]){
+  for(const [i,axis] of Array.from("XYZ").entries()){
+    component(prefix+"rms_m_s",i,3,label+" · "+axis+" 分量 RMS","m/s");
+  }
+  for(const [i,axis] of [[1,"xy"],[2,"xz"],[5,"yz"]]){
+    const key=prefix+"covariance_m2_s2";
+    component(key,i,9,label+" · R"+axis,"m²/s²",1);
+    if(S.options.density)component(key,i,9,label+" · −ρR"+axis,"Pa",1,null,-S.options.density);
+  }
+  for(let i=0;i<3;i++){
+    component(prefix+"barycentric",i,3,label+" · "+(i+1)+" 分量权重","比值",0,prefix+"anisotropy_valid");
+  }
+}
+const labels = {flow:"瞬时流场",stats:"波动与湍流",pod:"POD",spod:"SPOD",dmd:"DMD",wall:"壁面剪切",sections:"截面波形"};
 let tab="flow",kind="cut",field="speed_m_s",trace="",frame=D.peak,mode=0,band=0;
+let dynamic=Math.max(0,C.dmd?.findIndex(r=>r.frequency_Hz>0)??0),sample=0;
+const moving=()=>["pod","dmd"].includes(tab)&&field.startsWith("motion");
+const sampleCount=()=>moving()?C.t.length:indices.length;
+const cursor=()=>moving()?sample:indices.indexOf(frame);
+const motionAxis=()=>"XYZ".indexOf(field.slice(-1));
 let section=Object.keys(C.sections||{})[0],clock=null,chartData=null,lastPointer=null;
 const axes = [[1,2,0],[0,2,1],[0,1,2]][D.normal], axis="XYZ"[D.normal];
 const catalog = ["flow",...(D.stats?["stats"]:[]),...(P?.retained_modes?["pod"]:[]),
-  ...(B?.retained_modes?["spod"]:[]),...(D.wall?["wall"]:[]),...(C.sections?["sections"]:[])];
+  ...(B?.retained_modes?["spod"]:[]),...(C.dmd?.length?["dmd"]:[]),...(D.wall?["wall"]:[]),...(C.sections?["sections"]:[])];
 $("title").textContent=S.name;
 document.title=S.name+" · EON Post";
 const meta=[S.mesh.ale?"ALE 动网格":"固定网格",fmt(S.mesh.active_nodes)+" 个流体节点",fmt(S.mesh.cells)+" 个体单元",fmt(S.frames)+" 帧",stamp(S.first_s)+" – "+stamp(S.last_s)];
@@ -58,32 +86,46 @@ for(const key of catalog){
 }
 const keyForMode=i=>"pod_"+String(i+1).padStart(3,"0");
 const keyForFreq=i=>"spod_"+String(i+1).padStart(3,"0")+"_amplitude";
-const scalarKey=()=>tab==="pod"?keyForMode(mode)+(field==="amp"?"_rms_m_s":""):tab==="spod"?keyForFreq(band):field;
-const description=()=>tab==="pod"?[field==="amp"?"模态 RMS 幅值":"模态 "+field+" 分量",field==="amp"?"m/s":"m⁻³ᐟ²",field!=="amp"]:
+const keyForDMD=i=>"dmd_"+String(i+1).padStart(3,"0");
+const scalarKey=()=>tab==="dmd"?keyForDMD(dynamic)+"_amplitude":tab==="pod"?keyForMode(mode)+(field==="amp"?"_rms_m_s":""):tab==="spod"?keyForFreq(band):components[field]?.source||field;
+const description=()=>moving()?["单模态速度 · "+(motionAxis()<0?"模":field.slice(-1)),"m/s",motionAxis()>=0]:
+  tab==="dmd"?["复模态幅值","m⁻³ᐟ²"]:tab==="pod"?[field==="amp"?"模态 RMS 幅值":"模态 "+field+" 分量",field==="amp"?"m/s":"m⁻³ᐟ²",field!=="amp"]:
   tab==="spod"?["复模态幅值","m⁻³ᐟ²"]:fields[field];
 const sequential=["#303d89","#276bbd","#069cbd","#0ec5a7","#a3df69","#f9df50","#fa963a","#ec5837"];
 const diverging=["#2857a5","#3a9bd1","#a6d7ea","#f1f4ed","#f3cca0","#e98a56","#bb374f"];
 const rgb = hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
 const palette=()=>description()[2]?diverging:sequential;
-const decoded=new Map();
+const decoded=[new Map(),new Map()];
 function array(raw,integer=false){
-  if(decoded.has(raw)) return decoded.get(raw);
+  const cache=decoded[integer?1:0];
+  if(cache.has(raw)) return cache.get(raw);
   const binary=atob(raw), bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
   const a=integer?new Uint32Array(bytes.buffer):new Float32Array(bytes.buffer);
-  decoded.set(raw,a);return a;
+  cache.set(raw,a);return a;
 }
-const pair=()=>tab==="wall"?{shell:D.wall}:["pod","spod","stats"].includes(tab)?D.stats:D.flow[frame];
+const pair=()=>tab==="wall"?{shell:D.wall}:["pod","spod","dmd","stats"].includes(tab)?D.stats:D.flow[frame];
 function currentMesh(){
   if(kind==="paths") return D.paths;
   return pair()[kind]||pair().shell;
 }
 function getValues(mesh){
+  if(moving()){
+    const pod=tab==="pod",base=pod?keyForMode(mode):keyForDMD(dynamic);
+    const real=array(mesh.p[base+(pod?"":"_real")]),imag=pod?null:array(mesh.p[base+"_imag"]);
+    const u=pod?C.coefficients[mode][sample]:C.dmdReal[dynamic][sample],v=pod?0:C.dmdImag[dynamic][sample];
+    const component=k=>u*real[k]-(imag?v*imag[k]:0);
+    const c=motionAxis();
+    const a=Float32Array.from({length:real.length/3},(_,i)=>c>=0?component(3*i+c):
+      Math.hypot(component(3*i),component(3*i+1),component(3*i+2)));
+    return {cell:false,a,mask:null};
+  }
   const key=scalarKey(),cell=key in mesh.c;
   const tag=description()[3],data=array((cell?mesh.c:mesh.p)[key]);
   const mask=tag?array((cell?mesh.c:mesh.p)[tag]):null;
-  const c=tab==="pod"?"XYZ".indexOf(field):-1;
-  const a=c<0?data:Float32Array.from({length:data.length/3},(_,i)=>data[3*i+c]);
+  const info=components[field],stride=info?.size||3;
+  const c=tab==="pod"?"XYZ".indexOf(field):(info?.i??-1);
+  const a=c<0?data:Float32Array.from({length:data.length/stride},(_,i)=>data[stride*i+c]*(info?.multiplier??1));
   return {cell,a,mask};
 }
 const limits=new Map();
@@ -91,6 +133,19 @@ function range(mesh){
   const lock=$("lock").checked && (tab==="flow"||tab==="sections") && kind!=="paths";
   const key=[tab,scalarKey(),field,kind,lock?"*":frame].join("/");
   if(limits.has(key)) return limits.get(key);
+  if(moving()){
+    // Shared envelope over time. A conjugate DMD pair is displayed one
+    // member at a time, using Re(a phi), never double-counting its partner.
+    const pod=tab==="pod",base=pod?keyForMode(mode):keyForDMD(dynamic);
+    const real=array(mesh.p[base+(pod?"":"_real")]),imag=pod?null:array(mesh.p[base+"_imag"]);
+    const co=pod?C.coefficients[mode]:C.dmdReal[dynamic],ci=pod?null:C.dmdImag[dynamic];
+    const c=motionAxis(),amp=co.reduce((m,v,i)=>Math.max(m,Math.hypot(v,ci?ci[i]:0)),0);
+    const length=k=>Math.hypot(real[k],imag?imag[k]:0);
+    let max=0;
+    for(let i=0;i<real.length;i+=3)
+      max=Math.max(max,c>=0?length(i+c):Math.hypot(length(i),length(i+1),length(i+2)));
+    const result=[c>=0?-max*amp:0,max*amp];limits.set(key,result);return result;
+  }
   let lo=Infinity,hi=-Infinity;
   for(const m of (lock?indices.map(i=>D.flow[i][kind]||D.flow[i].shell):[mesh])){
     const {a,mask}=getValues(m);
@@ -99,6 +154,7 @@ function range(mesh){
   if(!Number.isFinite(lo)) lo=hi=0;
   if(description()[2]) {hi=Math.max(-lo,hi);lo=-hi;}
   if(field==="OSI") {lo=0;hi=.5;}
+  if(scalarKey().endsWith("_barycentric")){lo=0;hi=1;}
   const result=[lo,hi];limits.set(key,result);return result;
 }
 function color(v,lo,hi,ramp){
@@ -144,8 +200,8 @@ function draw(){
   $("scale").style.background="linear-gradient(90deg,"+palette().join(",")+")";
   $("min").textContent=number(lo);$("max").textContent=number(hi);$("unit").textContent=unit;
   const info=$("viewInfo");info.replaceChildren(dom("strong","",label));
-  const timeLabel=tab==="wall"?stamp(S.wall.start_s)+" – "+stamp(S.wall.end_s):tab==="pod"?"POD  "+(mode+1):tab==="spod"?number(B.selected_frequency_Hz)+" Hz  ·  第 "+(band+1)+" 阶":tab==="stats"?"参考构形":stamp(T[frame]);
-  info.append(dom("span","",timeLabel));
+  const timeLabel=tab==="wall"?stamp(S.wall.start_s)+" – "+stamp(S.wall.end_s):tab==="pod"?"POD  "+(mode+1):tab==="dmd"?"DMD  "+(dynamic+1)+"  ·  "+number(C.dmd[dynamic].frequency_Hz)+" Hz":tab==="spod"?number(B.selected_frequency_Hz)+" Hz  ·  第 "+(band+1)+" 阶":tab==="stats"?"参考构形":stamp(T[frame]);
+  info.append(dom("span","",timeLabel+(moving()?"  ·  "+stamp(C.t[sample]):"")));
   const step=lines?2:3;
   $("orientation").textContent=kind==="cut"?axis+" = "+number(D.center[D.normal]*1e3)+" mm":lines?"瞬时流线":"外表面";
   $("stamp").textContent=fmt(tri.length/step)+(lines?" 条线段":" 个三角面")+" · 拖动旋转，滚轮缩放";
@@ -258,7 +314,7 @@ canvas.addEventListener("wheel",e=>{
 },{passive:false});
 canvas.ondblclick=$("reset").onclick=()=>{reset();draw();};
 $("wire").onchange=$("lock").onchange=draw;
-$("field").onchange=()=>{field=$("field").value;draw();};
+$("field").onchange=()=>{pause();field=$("field").value;$("readout").hidden=true;plot();draw();};
 $("export").onclick=()=>{
   const out=dom("canvas"),w=out.width=canvas.width,h=out.height=canvas.height;
   const g=out.getContext("2d");g.fillStyle="#102638";g.fillRect(0,0,w,h);g.drawImage(canvas,0,0);
@@ -321,11 +377,15 @@ function sidebar(){
       metric(a,"相干波动能",number(U.coherent_k_m2_s2,5),"m²/s²");
       metric(a,"跨拍残差能",number(U.residual_k_m2_s2,5),"m²/s²");
     }
-    a.append(dom("p","","右侧数值按参考体积积分。图中节点场用于定位局部变化。"));
+    const source=components[field]?.source||"";
+    a.append(dom("p","",source.endsWith("_barycentric")?"显示各向异性的分量权重。三个权重之和为 1，零波动点无定义。":
+      source.endsWith("_covariance_m2_s2")?"R 表示速度协方差。−ρR 使用平均动量方程应力侧的符号。":
+      "波动能按参考体积积分。图中节点场用于定位局部变化。"));
     const b=card(phase?"相邻心拍对照":"统计口径");
     if(phase){
       const list=U.successive_cycle_rms_m_s;
       list.slice(-4).forEach((v,i)=>{const j=i+1+Math.max(0,list.length-4);metric(b,"第 "+j+" → "+(j+1)+" 拍",number(1e3*v),"mm/s");});
+      metric(b,"加入末拍后均值变化",number(1e3*U.last_phase_mean_change_rms_m_s),"mm/s");
       b.append(dom("p","","同相位速度之差的均方根。若仍有明显漂移，应先排查启动过程与周期收敛。"));
     }else b.append(dom("p","",S.notes.find(n=>n.includes("整段波动"))));
     if(S.reference_budget){
@@ -335,7 +395,7 @@ function sidebar(){
     }
   }else if(tab==="pod"){
     const a=card("模态能量",P.center==="phase"?"同相位残差":"去时间均值");
-    big(a,pct(C.fractions[mode]),"","第 "+(mode+1)+" 阶占全部波动能的比例");
+    big(a,pct(C.fractions[mode]),"","第 "+(mode+1)+" 阶占"+(P.center==="phase"?"跨拍残差能":"总波动能")+"的比例");
     metric(a,"累计至本阶",pct(Math.min(1,C.fractions.slice(0,mode+1).reduce((x,y)=>x+y,0))));
     metric(a,"达到 99% 所需阶数",P.modes_for_99pct??"—");
     metric(a,"保留 "+P.retained_modes+" 阶的相对误差",pct(P.relative_reconstruction_error));
@@ -361,6 +421,22 @@ function sidebar(){
     metric(b,"样本段数",B.blocks);
     metric(b,"能量积分相对差",number(B.parseval_relative_error));
     b.append(dom("p","","使用周期 Hann 窗估计单边谱。样本段重叠，相邻段不能当作相互独立的重复实验。"));
+  }else if(tab==="dmd"){
+    const data=S.dmd,d=C.dmd[dynamic];
+    const a=card("动态模态",({raw:"原始速度",time:"去时间均值",phase:"同相位残差"})[data.center]);
+    big(a,number(d.frequency_Hz,6),"Hz","有符号振荡频率");
+    const pick=dom("select");pick.setAttribute("aria-label","动态模态阶数");
+    setOptions(pick,C.dmd.map((v,i)=>[String(i),"DMD "+(i+1)+"  ·  "+number(v.frequency_Hz)+" Hz"]),String(dynamic));
+    pick.onchange=()=>{dynamic=Number(pick.value);draw();sidebar();plot();};a.append(pick);
+    metric(a,"增长率",number(d.growth_s_inv,5),"s⁻¹");
+    metric(a,"特征值的模",number(d.modulus,6));
+    metric(a,"系数 RMS",number(d.coefficient_rms_m5_2_s),"m⁵ᐟ²/s");
+    const b=card("拟合核对","输入秩 "+data.source_rank);
+    metric(b,"每个状态的连续帧数",data.delays);
+    metric(b,"单步相对误差",pct(data.one_step_relative_error));
+    metric(b,"全时窗相对误差",pct(data.fit_relative_error));
+    metric(b,"特征方程残差",number(d.eigen_residual));
+    b.append(dom("p","","按系数 RMS 排列，显示前 "+C.dmd.length+" 个模态。非正交模态的幅值不能直接当作能量贡献。请对比不同阶数和时窗。"));
   }else if(tab==="wall"){
     const a=card("壁面剪切",fmt(S.wall.faces)+" 面");
     big(a,number(S.wall.TAWSS_Pa,5),"Pa","按参考面积加权的 TAWSS");
@@ -393,7 +469,14 @@ function traces(){
     if(values?.some(v=>v!=null)) all.push({key,name,unit,x,y:values,at});
   };
   if(tab==="pod"){
-    add("coefficient","第 "+(mode+1)+" 阶时间系数","m⁵ᐟ²/s",C.coefficients[mode],C.t,Math.min(frame,C.t.length-1));
+    add("coefficient","第 "+(mode+1)+" 阶时间系数","m⁵ᐟ²/s",C.coefficients[mode],C.t,sample);
+    return all;
+  }
+  if(tab==="dmd"){
+    const a=C.dmdReal[dynamic],b=C.dmdImag[dynamic];
+    add("real","系数实部","m⁵ᐟ²/s",a,C.t,sample);
+    add("imag","系数虚部","m⁵ᐟ²/s",b,C.t,sample);
+    add("envelope","系数包络","m⁵ᐟ²/s",a.map((v,i)=>Math.hypot(v,b[i])),C.t,sample);
     return all;
   }
   if(tab==="spod"){
@@ -413,6 +496,14 @@ function traces(){
     const e=D.energy;
     for(const [k,n] of [["residual","跨拍残差能"],["coherent","相干波动能"],["total","总波动能"]]){
       if(e[k])add(k,n,"m²/s²",e[k],T.slice(0,e[k].length),Math.min(frame,e[k].length-1));
+    }
+    if(C.cycles){
+      const c=C.cycles,p=C.phases,tc=c.map(r=>r.through_s),tp=p.map(r=>r.phase_offset_s);
+      add("accumulated","累计各拍的残差能","m²/s²",c.map(r=>r.residual_k_m2_s2),tc,c.length-1);
+      add("change","新增一拍后的相位均值变化","mm/s",c.map(r=>r.phase_mean_change_rms_m_s==null?null:1e3*r.phase_mean_change_rms_m_s),tc,c.length-1);
+      add("adjacent","相邻拍速度差 RMS","mm/s",c.map(r=>r.adjacent_rms_m_s==null?null:1e3*r.adjacent_rms_m_s),tc,c.length-1);
+      add("phase_residual","各相位残差能","m²/s²",p.map(r=>r.residual_k_m2_s2),tp,frame%p.length);
+      add("phase_coherent","各相位相干波动能","m²/s²",p.map(r=>r.coherent_k_m2_s2),tp,frame%p.length);
     }
   }
   if(tab==="wall")return all;
@@ -435,18 +526,24 @@ function plot(){
   $("trace").hidden=list.length===1;
   const {x,y,at}=rec,valid=y.filter(v=>v!=null);
   $("chartTitle").textContent=rec.name+"  ·  "+rec.unit;
-  const playback=tab==="flow"||tab==="sections";
-  $("chartNote").textContent=spec?"频率 / Hz · 标记为导出频点":playback?
+  const playback=tab==="flow"||tab==="sections"||moving();
+  const phaseAxis=trace.startsWith("phase_"),running=["accumulated","change","adjacent"].includes(trace);
+  $("chartNote").textContent=spec?"频率 / Hz · 标记为导出频点":moving()?
+    "时间 / s · 点击曲线查看该时刻的单模态速度贡献":playback?
     "时间 / s · "+x.length+" 个样本，"+indices.length+" 帧三维预览，点击曲线定位最近预览帧":
+    phaseAxis?"相位偏移 / s · 以第一帧为零点":running?"每拍最后一个样本的时间 / s · 首拍没有跨拍统计":
     "时间 / s · "+x.length+" 个样本，移动指针读取数值";
-  $("playbar").hidden=!playback||kind==="paths"||indices.length<2;
-  $("time").max=indices.length-1;$("time").value=indices.indexOf(frame);
-  $("cursor").textContent=stamp(T[frame])+"  ·  "+(indices.indexOf(frame)+1)+"/"+indices.length;
+  $("playbar").hidden=!playback||kind==="paths"||sampleCount()<2;
+  $("time").max=sampleCount()-1;$("time").value=cursor();
+  $("cursor").textContent=stamp(moving()?C.t[sample]:T[frame])+"  ·  "+(cursor()+1)+"/"+sampleCount();
   const root=$("graph"),w=root.clientWidth,h=root.clientHeight;
   if(w<=0)return;
   const L=w<500?62:80,R=24,top=21,base=h-23;
   let lo=valid.reduce((a,v)=>Math.min(a,v),Infinity),hi=valid.reduce((a,v)=>Math.max(a,v),-Infinity);
-  if(lo===hi){lo-=Math.abs(lo)*.05||1;hi+=Math.abs(hi)*.05||1;}
+  // Do not turn rounding noise in a constant-amplitude mode into an
+  // apparent slope with four identical labels.
+  const size=Math.max(Math.abs(lo),Math.abs(hi));
+  if(hi-lo<=1e-4*size){lo-=size*.05||1;hi+=size*.05||1;}
   const px=v=>L+(w-L-R)*(v-x[0])/(x.at(-1)-x[0]),py=v=>base-(base-top)*(v-lo)/(hi-lo);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   const shape=(tag,attr,text)=>{
@@ -468,6 +565,7 @@ function plot(){
   let d="",move=true;
   y.forEach((v,j)=>{if(v==null){move=true;return;}d+=(move?"M":"L")+px(x[j])+" "+py(v);move=false;});
   shape("path",{d,fill:"none",stroke:"#087e76","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":2.15});
+  if(running) y.forEach((v,i)=>{if(v!=null)shape("circle",{cx:px(x[i]),cy:py(v),r:3,fill:"#087e76"});});
   const line=shape("line",{y1:top-2,y2:base,stroke:"#35768a","stroke-dasharray":"3 3"});
   const point=shape("circle",{r:4.5,stroke:"white","stroke-width":2,fill:"#006a62"});
   const text=shape("text",{y:12,class:"dataLabel"});
@@ -483,30 +581,34 @@ function plot(){
   root.onpointerleave=()=>mark(at);
   root.onclick=playback?e=>{
     pause();if(kind==="paths"){kind="cut";setup();}
-    seek(nearest(indices.map(j=>T[j]),atEvent(e)));
+    seek(nearest(moving()?C.t:indices.map(j=>T[j]),atEvent(e)));
   }:null;
   root.style.cursor=playback?"pointer":"crosshair";chartData=rec;
 }
 $("trace").onchange=()=>{trace=$("trace").value;plot();};
 $("csv").onclick=()=>{
   const {x,y,key,unit}=chartData;
-  const text=[(tab==="spod"?"frequency_Hz":"time_s")+","+key+"_"+unit,...x.map((v,i)=>v+","+(y[i]??""))].join("\n");
+  const text=[(tab==="spod"?"frequency_Hz":key.startsWith("phase_")?"phase_offset_s":"time_s")+","+key+"_"+unit,...x.map((v,i)=>v+","+(y[i]??""))].join("\n");
   const url=URL.createObjectURL(new Blob(["\uFEFF"+text],{type:"text/csv;charset=utf-8"}));
   download(url,"eonpost-"+tab+"-"+key+".csv");setTimeout(()=>URL.revokeObjectURL(url),60000);
 };
 function pause(){clearInterval(clock);clock=null;$("play").textContent="▶";}
 function seek(j){
+  if(moving()){
+    sample=(j+C.t.length)%C.t.length;
+    $("readout").hidden=true;draw();plot();return;
+  }
   frame=indices[(j+indices.length)%indices.length];$("readout").hidden=true;
   if(kind==="cut"&&!pair().cut){kind="shell";setup();}
   draw();plot();sidebar();
 }
 $("time").oninput=e=>{pause();seek(Number(e.target.value));};
-$("prev").onclick=()=>{pause();seek(indices.indexOf(frame)-1);};
-$("next").onclick=()=>{pause();seek(indices.indexOf(frame)+1);};
+$("prev").onclick=()=>{pause();seek(cursor()-1);};
+$("next").onclick=()=>{pause();seek(cursor()+1);};
 $("play").onclick=()=>{
   if(clock)return pause();
   $("play").textContent="Ⅱ";
-  clock=setInterval(()=>seek(indices.indexOf(frame)+1),175);
+  clock=setInterval(()=>seek(cursor()+1),175);
 };
 function setup(){
   const playback=tab==="flow"||tab==="sections";
@@ -521,9 +623,11 @@ function setup(){
   $("geometry").hidden=tab==="wall";
   $("lockLabel").hidden=!playback||kind==="paths"||indices.length<2;
   $("wire").parentElement.hidden=kind==="paths";
-  const list=tab==="pod"?[["amp","模态 RMS 幅值"],...Array.from("XYZ",k=>[k,k+" 分量"])]:
+  const motion=[["motion","单模态速度 · 模"],...Array.from("XYZ",k=>["motion"+k,"单模态速度 · "+k])];
+  const list=tab==="pod"?[["amp","模态 RMS 幅值"],...Array.from("XYZ",k=>[k,k+" 分量"]),...motion]:
+    tab==="dmd"?[["amp","复模态幅值"],...motion]:
     tab==="spod"?[["amplitude","复模态幅值"]]:
-    Object.keys(fields).filter(k=>k in currentMesh().p||k in currentMesh().c).map(k=>[k,fields[k][0]]);
+    Object.keys(fields).filter(k=>(components[k]?.source||k) in currentMesh().p||k in currentMesh().c).map(k=>[k,fields[k][0]]);
   setOptions($("field"),list,field);field=$("field").value;
   $("field").disabled=list.length===1;
   $("readout").hidden=true;
@@ -531,12 +635,14 @@ function setup(){
 }
 function activate(value){
   pause();tab=value;trace="";kind="cut";
-  field=tab==="pod"?"amp":tab==="wall"?"TAWSS_Pa":tab==="stats"?(S.sampling.phases?"residual_k_m2_s2":"total_k_m2_s2"):"speed_m_s";
+  if(tab==="pod"||tab==="dmd")sample=Math.min(frame,C.t.length-1);
+  field=["pod","dmd"].includes(tab)?"amp":tab==="wall"?"TAWSS_Pa":tab==="stats"?(S.sampling.phases?"residual_k_m2_s2":"total_k_m2_s2"):"speed_m_s";
   for(const b of $("tabs").children){
     b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",b.dataset.tab===tab);
   }
   const msg=tab==="pod"?"模态按参考质量内积归一化。RMS 幅值为模态矢量的模乘对应特征值的平方根。":
     tab==="spod"?"空间图显示选定频点的归一化复模态，能谱由所有重叠段估计。":
+    tab==="dmd"?"单模态速度取该阶系数与空间模态乘积的实部，不含共轭伙伴。增长率依赖截断秩和时窗，不能单独判定流动稳定性。":
     tab==="wall"?"壁面量由速度梯度重新积分。极小剪切区域请结合有效面积、网格及时间步复核。":
     tab==="sections"?"保持原始符号。截面标签、物理区域与边界标签有各自的含义。":
     U?.residual_fraction!=null?"跨拍残差包含启动过程、非周期运动和离散误差，不能直接按湍流强度解读。":
@@ -551,8 +657,10 @@ $("details").onclick=()=>{
   S.notes.forEach(paragraph);
   if(S.sampling){
     b.append(dom("h3","","时间与空间权重"));
-    const t=S.sampling.scheme.includes("uniform")?"样本等权":"时间梯形积分";
-    paragraph(t+"，"+(S.sampling.phases?"周期首尾相接。":"两端为半权。")+(S.sampling.mass==="lumped"?"行和集总质量。":"有限元一致质量。")+"处理了 "+S.sampling.count+" 个样本。");
+    const uniform=S.sampling.scheme.includes("uniform");
+    const t=uniform?"样本等权":"时间梯形积分";
+    const ends=S.sampling.phases?"，周期首尾相接。":(uniform?"。":"，两端各取相邻时间间隔的一半。");
+    paragraph(t+ends+(S.sampling.mass==="lumped"?"行和集总质量。":"有限元一致质量。")+"处理了 "+S.sampling.count+" 个样本。");
     paragraph("强度以 √(2k/3) 除以"+(S.options.reference_speed!=null?S.options.reference_speed+" m/s":"局部平均速度模")+"。小于等于 "+S.options.speed_floor+" m/s 的分母标记为无效。协方差采用总体归一化。");
     if(P)paragraph("POD 减去"+(P.center==="time"?"时间均值":"同相位均值")+"。完整特征值表见 pod_energy.csv，时间系数见 pod_coefficients.csv。");
   }

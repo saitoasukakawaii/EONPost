@@ -1,10 +1,10 @@
 # EONPost
 
-面向 EONSim 的三维流场后处理工具。读入求解器的流体快照，在本地完成涡结构诊断、跨拍统计、POD 和 SPOD，输出可旋转的离线报告、CSV、NumPy 数组与 VTK 场。支持固定网格和保持节点对应关系的 ALE 动网格。所有物理输入均用 SI 单位。
+面向 EONSim 的三维流场后处理工具。读入求解器的流体快照，在本地完成涡结构诊断、跨拍统计、POD、SPOD 和动态模态分解（DMD），输出可旋转的离线报告、CSV、NumPy 数组与 VTK 场。支持固定网格和保持节点对应关系的 ALE 动网格。所有物理输入均用 SI 单位。
 
 **技术选型**　VTK 负责非结构网格读写、插值、剖切和流线。PyVista 提供 Python 过滤器和三维窗口。EONPost 负责分片所有权、流固域筛选、单元积分、统计与模态分析。批处理不需要启动图形界面、PETSc 或 ParaView。
 
-[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [Mac 桌面版](macOS/README.md) · [算例生成器](eonpost/demo.py)
+[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [DMD 对照实验](docs/dmd.md) · [Mac 桌面版](macOS/README.md) · [算例生成器](eonpost/demo.py)
 
 ## 安装
 
@@ -30,7 +30,9 @@ macOS 14 及以上、安装 Swift 6 后可运行 `bash macOS/build.sh build/desk
 eonpost demo -o out/demo
 ```
 
-打开 [示例界面](docs/bend.png) 所示的 `out/demo/analysis/report.html`。输入数据由本地脚本生成，包含一段弯管中的轴向脉动、螺旋运动和交替偏流。整段去均值后应有 3 个速度模态，按相位去均值后仅有 1 个。主频为 1.25 Hz。这是有已知答案的后处理测试场，未求解流体方程。
+打开 `out/demo/analysis/report.html`。输入数据由本地脚本生成，包含一段弯管中的轴向脉动、螺旋运动和交替偏流。整段去均值后应有 3 个速度模态，按相位去均值后仅有 1 个。主频为 1.25 Hz。这是有已知答案的后处理测试场，未求解流体方程。
+
+在“波动与湍流”中切换速度 RMS、雷诺剪切应力、各向异性或压力波动。下方曲线可比较相邻拍和累计统计。在 POD 或 DMD 页选择“单模态速度”可逐帧播放该阶对速度的贡献。
 
 ![弯管样例的 POD 模态、能量占比和时间系数](docs/bend.png)
 
@@ -68,8 +70,9 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 ```
 
 - `--period` 用于严格匹配每拍的相位网格，至少需要两个完整周期。相位数由实际时间戳决定。开始与终止时刻重复同一相位时，统计剔除末端的重复样本，区间积分保留末帧。
-- `--center time` 为默认的去时间均值 POD。`--center phase` 对跨拍残差做 POD，需指定周期。`--modes 0` 只做统计，不形成时间相关矩阵。
+- `--center time` 为默认的去时间均值 POD 和 SPOD。`--center phase` 分析跨拍残差，需指定周期。`--modes 0` 关闭普通 POD。可独立使用 `--modes 0 --spod 80`，避免形成全时域 POD 相关矩阵。
 - `--spod 80` 使用 80 点周期 Hann 窗、半窗重叠，必须等时间间隔且至少两段。`--frequency` 指定导出模态的目标频率，默认选非零频率中第一阶功率最大的频点。
+- `--dmd 12` 在等间隔数据上运行精确 DMD，源快照秩上限为 12。默认原始速度，`--dmd-center time` 和 `--dmd-center phase` 分别去除整段和相位均值。`--dmd-delays 4` 用相邻四帧构造一个延迟状态。DMD 系数没有正交能量占比的含义，需检查单步与全时窗误差。
 - `--series` 另存逐帧派生场。`--probe X Y Z` 可重复，采样固定空间位置，域外值留空。`--no-report` 适合仅需机器读取结果的批任务。单帧输入只计算瞬时量。
 - `--wall-faces` 从 CSV 读取 `node_a,node_b,node_c,region`。壁面剪切全部通过原始速度场重算。面文件要覆盖目标壁面，避免混入入口、出口。第一次观测前的剪切历史不可恢复。
 
@@ -80,14 +83,16 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 | `summary.json`、`history.csv` | 分析配置、版本、节点统计、时间窗口、体积、动能、压力、散度、螺旋度和可用时的黏性耗散 |
 | `instantaneous.vtu`、`flow/flow.pvd` | 当前坐标上的末帧及可选全序列。单元场包括速度梯度、涡量、应变率、Q、λ₂、λci 等 |
 | `analysis.vtu`、`energy.csv` | 参考构形上的均值、速度协方差、各向异性、RMS、波动能、强度、可选相位分解与参考域生产和耗散 |
+| `cycles.csv`、`phases.csv` | 到每一拍为止的累计残差能、相位均值变化、相邻拍速度差，以及每个相位的总波动能、相干能和残差能 |
 | `phase/phase.pvd` | 各相位的均值和残差统计。时间戳为相对第一帧的相位偏移 |
 | `pod_energy.csv`、`pod_coefficients.csv`、`pod.npz` | 通过数值秩检验的特征值、占比、保留模态、系数和权重。按相位中心化时另存 `phase_mean.npy` |
 | `spod.csv`、`coefficient_psd.csv` | 各频点谱能量和 POD 系数单边功率谱。指定频点的 SPOD 实部、虚部和模幅保存在 `analysis.vtu` |
+| `dmd.csv`、`dmd.npz` | 复特征值、有符号频率、增长率、拟合系数与复模态。保留共轭对，另在 `analysis.vtu` 输出实部、虚部与模幅 |
 | `reconstruction/reconstruction.pvd` | 各实际网格上的原始速度、截断重构与误差 |
 | `regions.csv`、`sections.csv`、`probes.csv` | 按 V/S 映射划分的区域、定向截面空间及相对通量、几何扫掠量与可选探针 |
 | `wall.vtp`、`wall.csv` | 末帧壁面切向牵引、TAWSS、OSI、RRT、参考面积和有效性标记 |
 
-`eonpost view out/arch/analysis.vtu --field total_k_m2_s2 --slice y` 可打开 PyVista 切面窗口。带有图形上下文的系统可追加 `--screenshot view.png`。VTK 文件也可在 ParaView 中加载。
+`eonpost view out/arch/analysis.vtu --field total_k_m2_s2 --slice y` 可打开 PyVista 切面窗口。带有图形上下文的系统可追加 `--screenshot view.png`。灰色表示该量无定义。VTK 文件也可在 ParaView 中加载，需同时使用该量的有效性标记。
 
 ```bash
 eonpost extract out/arch/instantaneous.vtu slice --origin -0.038 0 0 --normal 0 0 1 -o out/inlet

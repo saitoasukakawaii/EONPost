@@ -230,17 +230,27 @@ struct Inspector: View {
                                         Text(settings.modes==0 ? "关闭" : "\(settings.modes)").monospacedDigit()
                                     }
                                 }
-                                if settings.modes > 0 {
+                                Group {
                                     if !settings.period.isEmpty {
                                         Picker("中心化",selection:$settings.phase) {
                                             Text("时间均值").tag(false)
                                             Text("相位均值").tag(true)
                                         }.pickerStyle(.segmented)
                                     }
-                                    Toggle("SPOD 与系数频谱",isOn:$settings.spectrum)
+                                    Toggle(settings.modes > 0 ? "SPOD 与系数频谱" : "独立 SPOD",isOn:$settings.spectrum)
                                     if settings.spectrum {
                                         row("分段长度",$settings.segment,"帧","必填")
                                         row("导出频率",$settings.frequency,"Hz","主峰")
+                                    }
+                                }
+                                Toggle("动态模态分解 DMD",isOn:$settings.dmd)
+                                if settings.dmd {
+                                    Stepper("DMD 秩上限   \(settings.dmdRank)",value:$settings.dmdRank,in:1...200)
+                                    Stepper("连续帧数   \(settings.delays)",value:$settings.delays,in:1...max(1,d.frames-2))
+                                    Picker("DMD 基准",selection:$settings.dmdCenter) {
+                                        Text("原始速度").tag("raw")
+                                        Text("去时间均值").tag("time")
+                                        Text("去相位均值").tag("phase")
                                     }
                                 }
                                 if d.mesh.tet {

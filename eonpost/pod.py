@@ -95,7 +95,12 @@ class POD:
 
     @property
     def fractions(self):
-        return self.eigenvalues / self.total if self.total > 0 else self.eigenvalues.copy()
+        # At rank one the eigensolver may overshoot trace by a few ulps.
+        return (
+            np.minimum(self.eigenvalues / self.total, 1.0)
+            if self.total > 0
+            else self.eigenvalues.copy()
+        )
 
     @property
     def retained(self):

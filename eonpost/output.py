@@ -149,7 +149,7 @@ def studio(root, grid, fields, metrics):
     )
 
 
-def modal_files(root, analysis, stats, pod, spectrum=None):
+def modal_files(root, analysis, stats, pod):
     count = len(pod.modes)
     cumulative = np.cumsum(pod.fractions)
     columns = ["mode", "eigenvalue_m5_s2", "energy_fraction", "cumulative_fraction", "exported"]
@@ -196,33 +196,73 @@ def modal_files(root, analysis, stats, pod, spectrum=None):
         eigenvalues=pod.eigenvalues,
         mean_velocity_m_s=stats["mean_velocity_m_s"],
     )
-    if spectrum is not None:
-        labels = [f"lambda_{i + 1:03d}" for i in range(spectrum.blocks)]
+
+
+def spectral_files(root, analysis, spectrum, pod=None):
+    labels = [f"lambda_{i + 1:03d}" for i in range(spectrum.blocks)]
+    table(
+        root / "spod.csv",
+        (
+            dict(
+                frequency_Hz=f,
+                trace_m5_s2_Hz=float(p.sum()),
+                **dict(zip(labels, p, strict=True)),
+            )
+            for f, p in zip(spectrum.frequency, spectrum.eigenvalues, strict=True)
+        ),
+    )
+    for j, mode in enumerate(spectrum.modes):
+        key = f"spod_{j + 1:03d}"
+        analysis.point_data[key + "_real"] = np.ascontiguousarray(mode.real)
+        analysis.point_data[key + "_imag"] = np.ascontiguousarray(mode.imag)
+        analysis.point_data[key + "_amplitude"] = np.linalg.norm(mode, axis=1)
+    analysis.field_data["SPOD_frequency_Hz"] = [spectrum.frequency[spectrum.selected]]
+    if pod is not None and len(pod.modes):
+        names = [f"a_{j + 1:03d}" for j in range(len(pod.modes))]
+        from .spectra import coefficient_spectra
+
+        f, density = coefficient_spectra(pod.coefficients, pod.plan, spectrum.length)
         table(
-            root / "spod.csv",
+            root / "coefficient_psd.csv",
             (
-                dict(
-                    frequency_Hz=f,
-                    trace_m5_s2_Hz=float(p.sum()),
-                    **dict(zip(labels, p, strict=True)),
-                )
-                for f, p in zip(spectrum.frequency, spectrum.eigenvalues, strict=True)
+                dict(frequency_Hz=v, **dict(zip(names, p, strict=True)))
+                for v, p in zip(f, density, strict=True)
             ),
         )
-        for j, mode in enumerate(spectrum.modes):
-            key = f"spod_{j + 1:03d}"
-            analysis.point_data[key + "_real"] = np.ascontiguousarray(mode.real)
-            analysis.point_data[key + "_imag"] = np.ascontiguousarray(mode.imag)
-            analysis.point_data[key + "_amplitude"] = np.linalg.norm(mode, axis=1)
-        analysis.field_data["SPOD_frequency_Hz"] = [spectrum.frequency[spectrum.selected]]
-        if count:
-            from .spectra import coefficient_spectra
 
-            f, density = coefficient_spectra(pod.coefficients, pod.plan, spectrum.length)
-            table(
-                root / "coefficient_psd.csv",
-                (
-                    dict(frequency_Hz=v, **dict(zip(names, p, strict=True)))
-                    for v, p in zip(f, density, strict=True)
-                ),
-            )
+
+def dmd_files(root, grid, stats, model):
+    """Keep complex conjugate pairs and signed frequencies together."""
+    columns = [
+        "mode",
+        "eigenvalue_real",
+        "eigenvalue_imag",
+        "modulus",
+        "frequency_Hz",
+        "growth_s_inv",
+        "coefficient_rms_m5_2_s",
+        "eigen_residual",
+    ]
+    table(root / "dmd.csv", model.rows(), columns)
+    for j, mode in enumerate(model.modes):
+        key = f"dmd_{j + 1:03d}"
+        grid.point_data[key + "_real"] = np.ascontiguousarray(mode.real)
+        grid.point_data[key + "_imag"] = np.ascontiguousarray(mode.imag)
+        grid.point_data[key + "_amplitude"] = np.linalg.norm(mode, axis=1)
+    if len(model.modes):
+        grid.field_data["DMD_frequency_Hz"] = model.frequencies
+        grid.field_data["DMD_growth_s_inv"] = model.growth
+    np.savez_compressed(
+        root / "dmd.npz",
+        delays=model.delays,
+        node_ids=grid.point_data["mesh_node_id"],
+        times_s=model.plan.times,
+        center=model.center,
+        phases=model.plan.phases,
+        eigenvalues=model.eigenvalues,
+        modes=model.modes,
+        coefficients=model.coefficients,
+        frequency_Hz=model.frequencies,
+        growth_s_inv=model.growth,
+        mean_velocity_m_s=stats["mean_velocity_m_s"],
+    )

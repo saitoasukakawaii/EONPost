@@ -102,3 +102,49 @@ def test_tiny_same_phase_variation_survives_large_pulsation():
     data[:, 0, 0] = [1.0e10, 1.0e-9, 1.0e10, 3.0e-9]
     z = statistics(data, plan)
     np.testing.assert_allclose(z["residual_k_m2_s2"], [2.5e-19], rtol=1e-14, atol=0)
+
+
+def test_running_cycle_diagnostics_against_direct_covariance(tetra):
+    from eonpost.energy import phase_diagnostics
+
+    p = sampling(np.add.outer(np.arange(5.0), [0.0, 0.1, 0.7]).ravel(), period=1.0)
+    U = np.random.default_rng(542).normal(size=(5, 3, 4, 3))
+    M = mass_matrix(tetra)
+    W = p.weights[:3] * 5
+
+    def sq(x):
+        return np.einsum("...ni,nk,...ki->...", x, M.toarray(), x) / M.sum()
+
+    history = energy_history(U.reshape(15, 4, 3), M, p, budget_mb=0.0004)
+    cycles, phases = phase_diagnostics(history, p, M.sum())
+    assert len(phases) == 3 and len(cycles) == 5
+    assert cycles[0]["residual_k_m2_s2"] is None
+    for n in range(2, 6):
+        x = U[:n]
+        m = x.mean(axis=0)
+        k = 0.5 * sq(x - m).mean(axis=0)
+        row = cycles[n - 1]
+        assert row["residual_k_m2_s2"] == pytest.approx(W @ k)
+        assert row["phase_mean_change_rms_m_s"] == pytest.approx(
+            np.sqrt(W @ sq(m - x[:-1].mean(axis=0)))
+        )
+        assert row["adjacent_rms_m_s"] == pytest.approx(np.sqrt(W @ sq(x[-1] - x[-2])))
+        if n == 5:
+            np.testing.assert_allclose(k, [r["residual_k_m2_s2"] for r in phases])
+
+
+def test_pressure_variance_and_phase_mean():
+    from eonpost.statistics import pressure_statistics
+
+    p = sampling(np.arange(9.0), period=4.0)
+    pressure = np.array([1.0, 2.0, 3.0, 4.0, 3.0, 4.0, 5.0, 6.0, 999.0])[:, None] + np.array(
+        [1e5, 2e5]
+    )
+    s = pressure_statistics(pressure, p, chunk=1)
+    np.testing.assert_allclose(s["mean_pressure_Pa"], [1e5 + 3.5, 2e5 + 3.5])
+    np.testing.assert_allclose(s["residual_pressure_rms_Pa"], 1)
+    np.testing.assert_allclose(s["coherent_pressure_rms_Pa"], np.sqrt(1.25))
+    np.testing.assert_allclose(s["total_pressure_rms_Pa"], 1.5)
+    for j, (_, phase) in enumerate(phase_statistics(np.ones((9, 2, 3)), p, pressure=pressure)):
+        np.testing.assert_allclose(phase["mean_pressure_Pa"], np.array([1e5, 2e5]) + 2 + j)
+        np.testing.assert_allclose(phase["residual_pressure_rms_Pa"], 1)

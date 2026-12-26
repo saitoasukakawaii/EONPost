@@ -204,7 +204,46 @@ def statistics(
     return output
 
 
-def phase_statistics(data, plan, **options):
+def pressure_statistics(data, plan, *, chunk=4096):
+    """Weighted nodal pressure moments. Never convert missing pressures to zero."""
+    require(
+        data.ndim == 2
+        and data.shape[0] in (plan.count, plan.count + int(plan.duplicate_end))
+        and data.shape[1] > 0
+        and isinstance(chunk, int)
+        and chunk > 0,
+        "expected (time, node) pressures",
+    )
+    n = data.shape[1]
+    fields = {"mean_pressure_Pa": np.empty(n), "total_pressure_rms_Pa": np.empty(n)}
+    if plan.phases:
+        fields.update(residual_pressure_rms_Pa=np.empty(n), coherent_pressure_rms_Pa=np.empty(n))
+    for start in range(0, n, chunk):
+        ids = slice(start, start + chunk)
+        p = finite("pressure", np.asarray(data[: plan.count, ids], dtype=float))
+        dx = p - p[:1]
+        delta = plan.weights @ dx
+        fields["mean_pressure_Pa"][ids] = p[0] + delta
+        total = dx - delta
+        variance = plan.weights @ (total**2)
+        fields["total_pressure_rms_Pa"][ids] = np.sqrt(variance)
+        if plan.phases:
+            q = p.reshape(plan.cycles, plan.phases, -1)
+            shifts = q - q[:1]
+            residual = (shifts - shifts.mean(axis=0)).reshape(p.shape)
+            coherent = total.reshape(q.shape).mean(axis=0)
+            r = plan.weights @ (residual**2)
+            c = (plan.weights[: plan.phases] * plan.cycles) @ (coherent**2)
+            require(
+                np.allclose(variance, r + c, rtol=1e-10, atol=1e-28),
+                "phase pressure identity failed",
+            )
+            fields["residual_pressure_rms_Pa"][ids] = np.sqrt(r)
+            fields["coherent_pressure_rms_Pa"][ids] = np.sqrt(c)
+    return {key: finite(key, v) for key, v in fields.items()}
+
+
+def phase_statistics(data, plan, *, pressure=None, **options):
     """One ensemble at a time, without a phase × node × tensor allocation."""
     _shape(data, plan)
     require(plan.phases, "phase statistics require repeated cycles")
@@ -212,4 +251,12 @@ def phase_statistics(data, plan, **options):
         samples = data[j : plan.count : plan.phases]
         ensemble = sampling(plan.times[j :: plan.phases], weighting="uniform")
         fields = statistics(samples, ensemble, **options)
+        if pressure is not None:
+            fields.update(
+                pressure_statistics(
+                    pressure[j : plan.count : plan.phases],
+                    ensemble,
+                    chunk=options.get("chunk", 4096),
+                )
+            )
         yield float(offset), {k.replace("total_", "residual_"): v for k, v in fields.items()}

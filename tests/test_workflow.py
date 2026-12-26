@@ -221,3 +221,59 @@ def test_invalid_options_fail_before_output(options, tmp_path, swirl):
     with pytest.raises(ValueError):
         run(src, tmp_path / "output", Options(**options))
     assert not (tmp_path / "output").exists()
+
+
+def test_spod_without_snapshot_gram(tmp_path, monkeypatch):
+    import eonpost.analysis
+
+    src = tmp_path / "input"
+    truth = generate(src, radial=3, axial=4, phases=8)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected T×T Gram matrix")
+
+    monkeypatch.setattr(eonpost.analysis, "temporal_gram", forbidden)
+    report = run(src / truth["source"], tmp_path / "spod", Options(modes=0, spod=16, period=0.8))
+    assert "pod" not in report and report["spod"]["selected_frequency_Hz"] == pytest.approx(1.25)
+    assert report["spod"]["parseval_relative_error"] < 1e-12
+    assert not (tmp_path / "spod/coefficient_psd.csv").exists()
+    assert len(payload(tmp_path / "spod")["charts"]["frequency"]) == 9
+    assert (
+        len(get_csv(tmp_path / "spod/phases.csv")) == 8
+        and len(get_csv(tmp_path / "spod/cycles.csv")) == 4
+    )
+
+
+@pytest.mark.parametrize("center", ["raw", "phase"])
+def test_exported_dmd_coefficients_with_independent_pod_baseline(tmp_path, center):
+    case = tmp_path / "case"
+    truth = generate(case, radial=3, axial=4, phases=8)
+    src = case / truth["source"]
+    target = tmp_path / "result"
+    run(
+        src,
+        target,
+        Options(modes=3, period=0.8, dmd=10, dmd_delays=4, dmd_center=center, reconstruct=True),
+    )
+    s = payload(target)
+    report = s["summary"]["dmd"]
+    assert report["delays"] == 4 and report["snapshot_pairs"] == 28
+    assert len(s["charts"]["dmd"]) == report["retained_modes"] > 0
+    assert report["max_eigen_residual"] < 1e-8
+    grid = pv.read(target / "analysis.vtu")
+    assert "mean_pressure_Pa" in grid.point_data and "residual_pressure_rms_Pa" in grid.point_data
+    assert grid["residual_pressure_rms_Pa"].max() == 0
+    with np.load(target / "dmd.npz", allow_pickle=False) as a:
+        np.testing.assert_allclose(a["modes"][0].real, grid["dmd_001_real"])
+        np.testing.assert_allclose(a["frequency_Hz"], grid.field_data["DMD_frequency_Hz"])
+        np.testing.assert_allclose(
+            a["coefficients"][1:], a["eigenvalues"] * a["coefficients"][:-1], atol=1e-13
+        )
+        assert a["center"].item() == center
+    if center == "phase":
+        assert (target / "phase_mean.npy").exists()
+    else:
+        assert any(abs(v["frequency_Hz"] - 1.25) < 1e-10 for v in s["charts"]["dmd"])
+    # POD was centered on the global time mean regardless of DMD settings.
+    for f in entries(target / "reconstruction/reconstruction.pvd")[::5]:
+        assert pv.read(f.path)["residual_speed_m_s"].max() < 1e-12

@@ -6,8 +6,8 @@
 
 ```bash
 python -m pytest -q
-ruff check eonpost tests scripts
-ruff format --check eonpost tests scripts
+ruff check eonpost tests scripts macOS
+ruff format --check eonpost tests scripts macOS
 node --check eonpost/report.js
 eonpost demo -o out/demo
 eonpost analyze out/demo/input/bend/bend.pvd -o out/residual \
@@ -24,6 +24,7 @@ Node 仅用于前端语法检查。弯管样例包含 1,225 个节点、5,184 �
 | [输入](../tests/test_io.py) | 两个 MPI 分片与共享节点、乱序和不活跃点、meshio 回读、按 EON 数据集约定构造的 XDMF/HDF5 |
 | [统计量](../tests/test_statistics.py) | 非等间隔梯形权重、各向同性和单分量、跨拍零残差、线性剪切的生产与耗散 |
 | [模态](../tests/test_modal.py) | 直接加权 SVD、复 SVD、奇偶采样窗、Parseval、截断与零方差 |
+| [DMD](../tests/test_dmd.py) | 已知增长率的旋转、共轭对、同一空间方向的延迟状态、质量加权与全时窗拟合 |
 | [壁面和截面](../tests/test_vascular.py) | 解析移动面、坐标旋转、非整帧起点、反向与零剪切、故意错误的外部剪切列 |
 | [VTK 查询](../tests/test_query.py) | 法向反转、恰在边界的平面、多连通面、探针越界与结果回读 |
 | [工作流](../tests/test_workflow.py) | CLI 端到端重构、NPZ 和 VTK 逐点对照、报告转义、无压力单帧、异常回滚和输出保护 |
@@ -95,6 +96,11 @@ pvpython --disable-registry scripts/verify_paraview.py out/demo/analysis
 ### 审查中固定下来的回归条件
 
 1. 流固联合输出中只使用流体单元实际引用的节点。当前坐标已含位移，瞬时体积和壁面计算不重复加位移。
-2. VTK 在平面恰与入口重合时可能给出空剖面。反向求交后仍按用户指定法向积分。多个分离管段默认取最近的连通域。
+2. VTK 可能遗漏恰与平面重合的入口面。核对外表面的共面三角形并补入缺失部分，以指定法向积分。测试覆盖同一平面穿过一个管段、同时贴合另两个相反朝向入口的情形，内部共面不重复计入。
 3. 微弱 SPOD 频率在先形成时间相关矩阵再做频域变换时会遭遇严重相消。现在从分块速度直接变换，对保留模态重做质量正交化，以复 SVD 和 Parseval 双重核验。
 4. 同相位差值优先在同相位原始样本内计算，避免脉动均值吞掉小幅跨拍信号。标量屏蔽、常量流场及不完整作业均有单独测试。
+5. 线探针不能把无定义节点的强度插值为有效值，阈值不能把发散的 RRT 选为零。可视化要保留合法的数值零。
+
+### 运行环境差异
+
+主环境的测试同时将警告视作错误。另在 Python 3.12、NumPy 2.0.2、SciPy 1.13.1、VTK 9.4.2、PyVista 0.46.4 和 h5py 3.11.0 上检查了兼容性。两种环境均测试了离屏 PyVista 剖面。旧版 NumPy 在本机 Accelerate 上对有限输入的矩阵积报除零、溢出和无效运算警告。用固定随机种子 29820 对四组乘积逐项比较，`@` 和 `np.einsum("ij,jk->ik", x, y, optimize=False)` 的最大绝对差为 0。参见 [NumPy 的相关讨论](https://github.com/numpy/numpy/issues/30162)。推荐在 Apple Silicon 上用新环境。未全局屏蔽浮点警告，遇到非有限值仍应检查输入与数值尺度。

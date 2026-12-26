@@ -58,8 +58,9 @@ def spod(
     data,
     mass,
     plan: Sampling,
-    gram,
+    gram=None,
     *,
+    series_energy=None,
     center="time",
     length=32,
     frequency=None,
@@ -108,7 +109,25 @@ def spod(
         a = z[:, :, rows, :].transpose(1, 0, 2, 3).reshape(len(f), nb, -1)
         cross += a.conj() @ y.reshape(len(f), nb, -1).transpose(0, 2, 1)
     cross *= scale[:, None, None]
-    target = float((np.diag(gram)[segments] @ w**2).mean() / window_energy)
+    if gram is not None:
+        require(
+            gram.shape == (plan.count, plan.count) and series_energy is None,
+            "invalid SPOD energy inputs",
+        )
+        series_energy = np.diag(gram)
+    elif series_energy is None:
+        from .energy import energy_history
+
+        series_energy = energy_history(data, mass, plan, budget_mb=budget_mb)[
+            "residual" if center == "phase" else "total"
+        ]
+    require(
+        series_energy.shape == (plan.count,)
+        and np.all(np.isfinite(series_energy))
+        and np.all(series_energy >= 0),
+        "invalid SPOD time-domain energy",
+    )
+    target = float((series_energy[segments] @ w**2).mean() / window_energy)
     floor = (32 * length * np.finfo(float).eps) ** 2 * target / f[1]
     cross = 0.5 * (cross + cross.conj().transpose(0, 2, 1))
     for j, c in enumerate(cross):

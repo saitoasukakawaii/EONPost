@@ -1,17 +1,18 @@
-"""Temporal analysis. Only the velocity series is staged, in a disk-backed array."""
+"""Temporal analysis. Only nodal velocity and available pressure are staged on disk."""
 
 from pathlib import Path
 
 import numpy as np
 
-from .energy import energy_history, energy_report, tet_budget
+from .dmd import dmd
+from .energy import energy_history, energy_report, phase_diagnostics, tet_budget
 from .fem import mass_matrix
 from .model import require
-from .output import Collection, add_fields, modal_files, save_grid, table
+from .output import Collection, add_fields, dmd_files, modal_files, save_grid, spectral_files, table
 from .pod import pod, temporal_gram
 from .reader import read_frame
 from .spectra import spod
-from .statistics import phase_statistics, statistics
+from .statistics import phase_statistics, pressure_statistics, statistics
 
 
 def _energy_rows(plan, h, volume):
@@ -21,6 +22,8 @@ def _energy_rows(plan, h, volume):
             row["cycle"] = 1 + i // plan.phases
             row["phase_offset_s"] = plan.offsets[i % plan.phases]
         for k, v in h.items():
+            if k == "innovation":
+                continue
             if k == "cycle_difference":
                 row["cycle_difference_rms_m_s"] = (
                     np.sqrt(v[i] / volume) if i >= plan.phases else None
@@ -30,15 +33,17 @@ def _energy_rows(plan, h, volume):
         yield row
 
 
-def _store_phases(root, plan, data, mesh, opts, kwargs):
+def _store_phases(root, plan, data, mesh, opts, kwargs, pressure):
     dest = Collection(root, "phase") if opts.phase_fields else None
     means = None
-    if opts.center == "phase" and opts.modes:
+    if (opts.center == "phase" and opts.modes) or (opts.dmd and opts.dmd_center == "phase"):
         means = np.lib.format.open_memmap(
             root / "phase_mean.npy", mode="w+", dtype=float, shape=(plan.phases, mesh.size, 3)
         )
     if dest is not None or means is not None:
-        for j, (t, fields) in enumerate(phase_statistics(data, plan, **kwargs)):
+        for j, (t, fields) in enumerate(
+            phase_statistics(data, plan, pressure=pressure if dest else None, **kwargs)
+        ):
             if means is not None:
                 means[j] = fields["mean_velocity_m_s"]
             if dest is not None:
@@ -69,7 +74,7 @@ def _reconstruction(root, entries, first, base, model, opts):
     output.close()
 
 
-def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress):
+def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress, *, pressure=None):
     mesh = first.mesh
     mass = mass_matrix(mesh, lumped=opts.lumped)
     volume = float(mass.sum())
@@ -81,15 +86,27 @@ def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress
         chunk=max(1, int(opts.tile_mb * 2**20 / (8 * plan.count * 24))),
     )
     stats = statistics(data, plan, **stats_options)
+    if pressure is not None:
+        stats.update(pressure_statistics(pressure, plan, chunk=stats_options["chunk"]))
     grid = add_fields(mesh.grid(), stats)
     grid.set_active_vectors("mean_velocity_m_s")
     grid.set_active_scalars("residual_k_m2_s2" if plan.phases else "total_k_m2_s2")
     grid.field_data["Window_s"] = [plan.times[0], plan.times[-1]]
     grid.field_data["Samples"] = [plan.count]
-    phases = _store_phases(root, plan, data, mesh, opts, stats_options)
+    phases = _store_phases(root, plan, data, mesh, opts, stats_options, pressure)
     hist = energy_history(data, mass, plan, budget_mb=opts.tile_mb)
     summary["fluctuations"] = energy_report(hist, plan, volume)
     table(root / "energy.csv", _energy_rows(plan, hist, volume))
+    if plan.phases:
+        cycles, per_phase = phase_diagnostics(hist, plan, volume)
+        table(root / "cycles.csv", cycles)
+        table(root / "phases.csv", per_phase)
+        summary["fluctuations"]["last_phase_mean_change_rms_m_s"] = cycles[-1][
+            "phase_mean_change_rms_m_s"
+        ]
+        summary["fluctuations"]["last_residual_k_change_m2_s2"] = cycles[-1][
+            "residual_k_change_m2_s2"
+        ]
     if opts.budget:
         nu = opts.viscosity / opts.density if opts.viscosity and opts.density else None
         center = "phase" if plan.phases else "time"
@@ -112,7 +129,7 @@ def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress
             )
         for key, v in budget.items():
             grid.cell_data[key] = v
-    model = spectrum = None
+    model = spectrum = dynamics = gram = None
     if opts.modes:
         progress(0.72, "计算加权 POD 与截断误差")
         gram = temporal_gram(data, mass, plan, center=opts.center, budget_mb=opts.tile_mb)
@@ -131,24 +148,47 @@ def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress
             np.isclose(model.total, plan.weights @ energy, rtol=1e-10, atol=1e-35),
             "POD energy does not match integrated variance",
         )
-        if opts.spod:
-            progress(0.79, "计算分块频谱与 SPOD")
-            spectrum = spod(
-                data,
-                mass,
-                plan,
-                gram,
-                center=opts.center,
-                length=opts.spod,
-                frequency=opts.frequency,
-                n_modes=min(3, opts.modes),
-                budget_mb=opts.tile_mb,
-            )
-            summary["spod"] = spectrum.report()
-        modal_files(root, grid, stats, model, spectrum)
-        if opts.reconstruct:
-            progress(0.86, "在当前网格上重构速度")
-            base = phases if phases is not None else stats["mean_velocity_m_s"]
-            _reconstruction(root, entries, first, base, model, opts)
+        modal_files(root, grid, stats, model)
+    if opts.spod:
+        progress(0.79, "计算分块频谱与 SPOD")
+        spectrum = spod(
+            data,
+            mass,
+            plan,
+            series_energy=hist["residual" if opts.center == "phase" else "total"],
+            center=opts.center,
+            length=opts.spod,
+            frequency=opts.frequency,
+            n_modes=min(3, opts.modes or 3),
+            budget_mb=opts.tile_mb,
+        )
+        summary["spod"] = spectrum.report()
+        spectral_files(root, grid, spectrum, model)
+        if not len(spectrum.modes):
+            summary["notes"].append("选定频点没有可辨识的 SPOD 模态，完整频谱仍保存在 spod.csv。")
+    if model is not None and opts.reconstruct:
+        progress(0.86, "在当前网格上重构速度")
+        base = phases if model.center == "phase" else stats["mean_velocity_m_s"]
+        _reconstruction(root, entries, first, base, model, opts)
+    if opts.dmd:
+        progress(0.89, "拟合 DMD 增长率和振荡频率")
+        if opts.center != opts.dmd_center:
+            gram = None
+        dynamics = dmd(
+            data,
+            mass,
+            plan,
+            rank=opts.dmd,
+            center=opts.dmd_center,
+            delays=opts.dmd_delays,
+            budget_mb=opts.tile_mb,
+            gram=gram,
+        )
+        summary["dmd"] = dynamics.report()
+        dmd_files(root, grid, stats, dynamics)
+        if len(dynamics.modes) == 0:
+            summary["notes"].append("DMD 未找到可定义复对数的非零模态。")
+        elif dynamics.amplitude_rank < len(dynamics.modes):
+            summary["notes"].append("DMD 幅值拟合秩不足，单个模态系数无法唯一确定。")
     save_grid(root / "analysis.vtu", grid)
-    return grid, model, spectrum
+    return grid, model, spectrum, dynamics

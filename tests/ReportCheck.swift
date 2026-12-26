@@ -65,6 +65,21 @@ final class Check: NSObject, WKNavigationDelegate {
                     (()=>{const field=document.querySelector('#field');
                        for(const option of field.options){
                          field.value=option.value;field.dispatchEvent(new Event('change'));
+                         if(!document.querySelector('#stamp').textContent ||
+                            !Number.isFinite(Number(document.querySelector('#min').textContent)) ||
+                            !Number.isFinite(Number(document.querySelector('#max').textContent))) {
+                             throw new Error('Invalid limits for '+option.value);
+                         }
+                       }
+                       for(const id of ['trace']) {
+                         const sel=document.getElementById(id);
+                         if(!document.querySelector('#trend').hidden){
+                            for(const option of Array.from(sel.options)){
+                                sel.value=option.value;sel.dispatchEvent(new Event('change'));
+                                if(document.querySelector('#graph').innerHTML.includes('NaN'))
+                                    throw new Error('Invalid curve '+option.value);
+                            }
+                         }
                        }
                        document.querySelectorAll('#geometry button:not([hidden])').forEach(b=>b.click());
                        document.querySelectorAll('.mode').forEach(b=>b.click());
@@ -72,6 +87,17 @@ final class Check: NSObject, WKNavigationDelegate {
                        return 'checked';})()
                     """)
                     if tab == "flow" { try await snapshot("alt") }
+                    if tab == "pod" || tab == "dmd" {
+                        let result = try await js("""
+                        (()=>{const f=document.getElementById("field");
+                        f.value="motionX";f.dispatchEvent(new Event("change"));
+                        const cursor=document.getElementById("time"),old=cursor.value;
+                        document.getElementById("next").click();
+                        return !document.getElementById("playbar").hidden&&old!==cursor.value?"pass":"fail";})()
+                        """)
+                        if result != "pass" { print("Motion control failed"); exit(7) }
+                        try await snapshot(String(tab)+"-motion")
+                    }
                 }
                 _ = try await js("document.querySelector('#details').click()")
                 try await snapshot("details")

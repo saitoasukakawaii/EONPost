@@ -40,6 +40,7 @@ struct Settings {
     var density = "", viscosity = "", period = "", wallStart = ""
     var start = "", end = "", segment = "", frequency = "", baselineSpeed = ""
     var modes = 6
+    var dmd = false, dmdRank = 12, delays = 1, dmdCenter = "raw"
     var phase = false, budget = false, phaseFields = false, reconstruction = false
     var studio = true, series = false, uniform = false, lumped = false
     var vascular = false, wall = false, spectrum = false
@@ -58,6 +59,8 @@ struct Settings {
         period = number(h.period)
         segment = h.spod.map(String.init) ?? ""
         spectrum = h.spod != nil
+        dmd = demo
+        delays = demo ? 4 : 1
         wallStart = number(h.wall_start)
         map = h.vascular_map ?? ""
         faces = h.wall_faces
@@ -94,18 +97,20 @@ struct Settings {
         if uniform { args += ["--weighting","uniform"] }
         if lumped { args.append("--lumped") }
         if series { args.append("--series") }
+        if dmd {
+            if dmdCenter == "phase" && period.isEmpty { throw Problem("相位中心化 DMD 需要指定周期。") }
+            args += ["--dmd",String(dmdRank),"--dmd-delays",String(delays),"--dmd-center",dmdCenter]
+        }
         if budget { args.append("--budget") }
         if !period.isEmpty {
-            if phase && modes > 0 { args += ["--center","phase"] }
+            if phase && (modes > 0 || spectrum) { args += ["--center","phase"] }
             if phaseFields { args.append("--phase-fields") }
         }
-        if modes > 0 {
-            if reconstruction { args.append("--reconstruct") }
-            if spectrum {
-                guard let size = Int(segment), size >= 4 else { throw Problem("SPOD 每段至少需要 4 帧。") }
-                try value(segment,"spod","SPOD 分段帧数",integral:true)
-                try value(frequency,"frequency","频率",positive:false)
-            }
+        if modes > 0 && reconstruction { args.append("--reconstruct") }
+        if spectrum {
+            guard let size = Int(segment), size >= 4 else { throw Problem("SPOD 每段至少需要 4 帧。") }
+            try value(segment,"spod","SPOD 分段帧数",integral:true)
+            try value(frequency,"frequency","频率",positive:false)
         }
         if wall {
             guard !faces.isEmpty && !viscosity.isEmpty else { throw Problem("壁面剪切需要动力黏度和面编号文件。") }

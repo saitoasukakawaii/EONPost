@@ -63,3 +63,75 @@ def test_vtk_filters_write_readable_output(tmp_path, swirl, op, opts):
     result = extract(swirl.grid(), tmp_path, operation=op, **opts)
     output = pv.read(tmp_path / result["output"])
     assert result["cells"] == output.n_cells > 0 and result["points"] == output.n_points > 0
+
+
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_coplanar_inlets_on_opposite_sides_and_crossing_branch(swirl, sign):
+    grid = swirl.grid()
+    lower = grid.translate([2, 0, 0], inplace=False)
+    lower.points[3, 2] = -1.0
+    crossing = grid.translate([4, 0, -0.5], inplace=False)
+    branch = grid.merge([lower, crossing], merge_points=False)
+    axis = [0, 0, sign]
+    for origin in ([0.2, 0.2, 0], [2.2, 0.2, 0]):
+        _, section = planar_section(branch, origin, axis)
+        assert section["area_m2"] == pytest.approx(0.5)
+    _, combined = planar_section(branch, [0, 0, 0], axis, all_components=True)
+    assert combined["area_m2"] == pytest.approx(1.125)
+    assert combined["Q_spatial_m3_s"] == pytest.approx(2.25 * sign)
+
+
+def test_nearest_triangle_not_vertex_and_no_double_counted_internal_face(swirl):
+    grid = swirl.grid()
+    lower = grid.copy()
+    lower.points[3, 2] = -1
+    small = grid.scale(0.01, inplace=False).translate([0.4, -0.01, 0], inplace=False)
+    # The origin is inside the large triangle but closer to a small triangle vertex.
+    both = grid.merge([lower, small])
+    _, nearest = planar_section(both, [0.4, 0.1, 0], [0, 0, 1])
+    assert nearest["area_m2"] == pytest.approx(0.5)
+    _, total = planar_section(both, [0.4, 0.1, 0], [0, 0, 1], all_components=True)
+    assert total["area_m2"] == pytest.approx(0.50005)
+
+
+def test_invalid_values_do_not_create_contours_or_sampled_data(tmp_path, swirl):
+    from eonpost.viewer import _display
+
+    grid = swirl.grid()
+    grid.point_data["total_intensity"] = np.array([1.0, 0, 1, 1])
+    grid.point_data["total_intensity_valid"] = np.array([1, 0, 1, 1], dtype=np.uint8)
+    plotted, field = _display(grid, "total_intensity")
+    assert np.isnan(plotted[field][1])
+    assert grid[field][1] == 0
+    with pytest.raises(ValueError, match="fully defined"):
+        extract(grid, tmp_path, operation="contour", field=field, value=0.5)
+    info = extract(
+        grid,
+        tmp_path,
+        operation="line",
+        field=field,
+        origin=[0, 0, 0],
+        end=[0.2, 0.2, 0.2],
+        samples=3,
+    )
+    assert info["valid_samples"] == 1
+    with (tmp_path / "line.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[0][field] == "1.0" and rows[1][field] == rows[2][field] == ""
+    cut, _ = planar_section(grid, [0, 0, 0.9], [0, 0, 1])
+    assert np.count_nonzero(cut["total_intensity_valid"]) == 2
+    assert grid["total_intensity_valid"].dtype == np.uint8
+
+
+@pytest.mark.parametrize("field,mask", [("OSI", "OSI_defined"), ("RRT_Pa_inv", "RRT_finite")])
+def test_wall_mask_for_threshold_and_display(tmp_path, swirl, field, mask):
+    from eonpost.output import _triangles
+    from eonpost.viewer import _display
+
+    wall = _triangles(swirl.grid())
+    wall.cell_data[field] = np.array([0.0, 0.0, 0.1, 0.2])
+    wall.cell_data[mask] = np.array([0, 1, 1, 1], dtype=np.uint8)
+    plotted, _ = _display(wall, field)
+    assert np.isnan(plotted[field][0]) and plotted[field][1] == 0
+    result = extract(wall, tmp_path, operation="threshold", field=field, value=0)
+    assert result["cells"] == result["valid_input_cells"] == 3

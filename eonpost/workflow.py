@@ -41,6 +41,9 @@ class Options:
     speed_floor: float = 1e-12
     spod: int | None = None
     frequency: float | None = None
+    dmd: int | None = None
+    dmd_center: str = "raw"
+    dmd_delays: int = 1
     phase_fields: bool = False
     reconstruct: bool = False
     budget: bool = False
@@ -81,17 +84,21 @@ class Options:
             self.period is not None or (self.center == "time" and not self.phase_fields),
             "phase outputs or phase centering require --period",
         )
-        require(
-            self.modes or not (self.spod is not None or self.reconstruct),
-            "SPOD and reconstruction require POD",
-        )
+        require(self.modes or not self.reconstruct, "reconstruction requires POD")
         require(self.spod is not None or self.frequency is None, "--frequency requires --spod")
+        require(self.dmd_center in ("raw", "time", "phase"), "unknown DMD center")
+        require(self.dmd is not None or self.dmd_center == "raw", "--dmd-center requires --dmd")
+        require(self.dmd is not None or self.dmd_delays == 1, "--dmd-delays requires --dmd")
+        require(
+            self.dmd_center != "phase" or self.period is not None, "phase DMD requires --period"
+        )
         require(self.wall_faces or self.wall_start is None, "--wall-start requires --wall-faces")
         if len(items) == 1:
             require(
                 not (
                     self.period is not None
                     or self.spod is not None
+                    or self.dmd is not None
                     or self.reconstruct
                     or self.budget
                     or self.wall_faces
@@ -101,6 +108,16 @@ class Options:
             )
             return None
         plan = sampling([e.time for e in items], period=self.period, weighting=self.weighting)
+        if self.dmd is not None:
+            require(
+                isinstance(self.dmd, int) and self.dmd > 0 and plan.count >= 3,
+                "DMD requires a positive rank and at least three snapshots",
+            )
+            require(
+                isinstance(self.dmd_delays, int) and 1 <= self.dmd_delays <= plan.count - 2,
+                "invalid DMD delay count, need at least two remaining pairs",
+            )
+            plan.uniform_dt()
         if self.spod is not None:
             dt = plan.uniform_dt()
             require(
@@ -222,6 +239,10 @@ def _summary(source, opts, first, items, plan):
         notes.append(
             "SPOD 使用周期 Hann 窗和半窗重叠。频率上限由快照间隔决定，谱峰不能单独证明统计平稳。"
         )
+    if opts.dmd:
+        notes.append(
+            "DMD 使用连续快照对和全时窗拟合。各模态通常不正交，系数幅值不能解释为能量占比。增长率只描述所选记录。"
+        )
     return meta
 
 
@@ -292,6 +313,13 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                 if plan is not None
                 else None
             )
+            pressure = (
+                np.memmap(
+                    Path(temp) / "P", dtype="float64", mode="w+", shape=(plan.count, mesh.size)
+                )
+                if plan is not None and first.pressure is not None
+                else None
+            )
             timeline, regions, sections, probes = [], [], [], []
             previous = None
             peak_energy = -1.0
@@ -311,6 +339,8 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                 first.check(frame)
                 if data is not None and i < plan.count:
                     data[i] = frame.velocity
+                    if pressure is not None:
+                        pressure[i] = frame.pressure
                 flow = analyze_frame(frame, density=opts.density, viscosity=opts.viscosity)
                 timeline.append(dict(time_s=entry.time, **flow.summary))
                 if vascular:
@@ -347,11 +377,11 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                 summary["wall"] = wall.report()
                 table(root / "wall.csv", wall.rows())
                 save_grid(root / "wall.vtp", wall.surface(frame))
-            model = spectrum = None
+            model = spectrum = dynamics = None
             if plan is not None:
                 progress(0.67, "分解速度波动与雷诺应力")
-                analysis, model, spectrum = analyze_time(
-                    root, first, items, data, plan, opts, summary, progress
+                analysis, model, spectrum, dynamics = analyze_time(
+                    root, first, items, data, plan, opts, summary, progress, pressure=pressure
                 )
             else:
                 analysis = final
@@ -373,8 +403,9 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                     wall,
                     frame,
                     preview,
+                    dynamics,
                 )
-            del data
+            del data, pressure
         dump(root / "summary.json", summary)
     progress(1.0, "完成")
     return summary

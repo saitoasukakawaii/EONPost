@@ -39,6 +39,10 @@ def _pair(grid, axis, origin, point_keys, cell_keys, *, speed=False):
     for key in list(geometry.point_data):
         if key not in point_keys and not (key == "velocity" and speed):
             del geometry.point_data[key]
+        elif key.endswith("_valid"):
+            # An interpolated mask is valid only if every contributing point
+            # is valid. Do not let VTK round a fractional UInt8 mask to one.
+            geometry.point_data[key] = geometry.point_data[key].astype(float)
     for key in list(geometry.cell_data):
         if key not in cell_keys:
             del geometry.cell_data[key]
@@ -138,7 +142,7 @@ class Preview:
             )
 
 
-def _charts(model, spectrum, sections):
+def _charts(root, model, spectrum, sections, dynamics):
     out = {}
     if model is not None:
         out.update(
@@ -153,6 +157,12 @@ def _charts(model, spectrum, sections):
             trace=spectrum.eigenvalues.sum(axis=1).tolist(),
             selected=spectrum.selected,
         )
+    if dynamics is not None:
+        shown = min(16, len(dynamics.modes))
+        out["t"] = dynamics.plan.times.tolist()
+        out["dmd"] = list(dynamics.rows())[:shown]
+        out["dmdReal"] = dynamics.coefficients[:, :shown].T.real.tolist()
+        out["dmdImag"] = dynamics.coefficients[:, :shown].T.imag.tolist()
     if sections:
         by_id = {}
         for r in sections:
@@ -170,11 +180,30 @@ def _charts(model, spectrum, sections):
                 ]
             )
         out["sections"] = by_id
+    for key in ("cycles", "phases"):
+        path = root / (key + ".csv")
+        if path.exists():
+            with path.open(encoding="utf-8", newline="") as f:
+                out[key] = [
+                    {k: float(v) if v else None for k, v in row.items()}
+                    for row in csv.DictReader(f)
+                ]
     return out
 
 
 def write_report(
-    root: Path, summary, timeline, analysis, model, spectrum, peak, sections, wall, last, preview
+    root: Path,
+    summary,
+    timeline,
+    analysis,
+    model,
+    spectrum,
+    peak,
+    sections,
+    wall,
+    last,
+    preview,
+    dynamics=None,
 ):
     frame, flow = peak
     index = int(np.argmax([r["kinetic_integral_m5_s2"] for r in timeline]))
@@ -191,12 +220,24 @@ def write_report(
             "residual_intensity",
             "residual_intensity_valid",
             "mean_velocity_m_s",
+            "mean_pressure_Pa",
+            "total_pressure_rms_Pa",
+            "coherent_pressure_rms_Pa",
+            "residual_pressure_rms_Pa",
         ]
+        for prefix in ("total_", "residual_"):
+            keys += [
+                prefix + k
+                for k in ("rms_m_s", "covariance_m2_s2", "barycentric", "anisotropy_valid")
+            ]
         if model is not None:
             for j in range(min(len(model.modes), 24)):
                 keys.extend([f"pod_{j + 1:03d}_rms_m_s", f"pod_{j + 1:03d}"])
         if spectrum is not None:
             keys += [f"spod_{j + 1:03d}_amplitude" for j in range(len(spectrum.modes))]
+        if dynamics is not None:
+            for j in range(min(16, len(dynamics.modes))):
+                keys.extend(f"dmd_{j + 1:03d}_" + part for part in ("amplitude", "real", "imag"))
         stats = _pair(
             analysis,
             preview.axis,
@@ -230,7 +271,7 @@ def write_report(
         stats=stats,
         wall=wall_data,
         paths=_lines(frame),
-        charts=_charts(model, spectrum, sections),
+        charts=_charts(root, model, spectrum, sections, dynamics),
     )
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     # Never insert user-supplied labels as markup or executable JavaScript.

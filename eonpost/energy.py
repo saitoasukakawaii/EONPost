@@ -10,7 +10,9 @@ from .statistics import center_block
 
 def energy_history(data, mass, plan, *, budget_mb=256):
     """Per-frame ∫|u'|² for time and phase decompositions, without T×T matrices."""
-    keys = ["total"] + (["residual", "coherent", "cycle_difference"] if plan.phases else [])
+    keys = ["total"] + (
+        ["residual", "coherent", "cycle_difference", "innovation"] if plan.phases else []
+    )
     result = {key: np.zeros(plan.count) for key in keys}
     for rows, cols, small in metric_tiles(mass, plan.count, budget_mb / 2):
         x = data[: plan.count, cols, :]
@@ -20,7 +22,19 @@ def energy_history(data, mass, plan, *, budget_mb=256):
             _, residual = center_block(x, plan, "phase")
             diff = np.zeros_like(x)
             diff[plan.phases :] = x[plan.phases :] - x[: -plan.phases]
-            fields.update(residual=residual, coherent=total - residual, cycle_difference=diff)
+            # d_n = u_n - mean(u_1 ... u_{n-1}) at each phase. Form d_n
+            # after subtracting the first cycle to avoid cancellation.
+            pulses = x.reshape(plan.cycles, plan.phases, -1, 3)
+            dx = pulses - pulses[:1]
+            d = dx.copy()
+            d[1:] -= dx[:-1].cumsum(axis=0) / np.arange(1, plan.cycles)[:, None, None, None]
+            fields.update(
+                residual=residual,
+                coherent=total - residual,
+                cycle_difference=diff,
+                innovation=d.reshape(x.shape),
+            )
+            del dx
         for name, field in fields.items():
             for c in range(3):
                 result[name] += np.einsum("tn,nt->t", field[:, rows, c], small @ field[:, :, c].T)
@@ -39,7 +53,7 @@ def energy_report(result, plan, volume):
     means = {
         k: float(0.5 * (plan.weights @ v) / volume)
         for k, v in result.items()
-        if k != "cycle_difference"
+        if k not in {"cycle_difference", "innovation"}
     }
     report = {k + "_k_m2_s2": v for k, v in means.items()}
     if plan.phases:
@@ -48,6 +62,51 @@ def energy_report(result, plan, volume):
         rms = np.sqrt((block @ (plan.weights[: plan.phases] * plan.cycles)) / volume)
         report["successive_cycle_rms_m_s"] = rms.tolist()
     return report
+
+
+def phase_diagnostics(history, plan, volume):
+    """Spatially integrated conditional energies and accumulating cycle statistics.
+
+    Welford's identity M2_n = M2_{n-1} + ((n-1)/n) ||d_n||² holds in
+    the finite-element inner product, before phase integration. No stationary
+    sampling, convergence threshold or independence assumption is made.
+    """
+    require(plan.phases > 0 and np.isfinite(volume) and volume > 0, "invalid periodic window")
+    shape = (plan.cycles, plan.phases)
+    weights = plan.weights[: plan.phases] * plan.cycles
+    factors = np.arange(1, plan.cycles + 1, dtype=float)
+    innovation = history["innovation"].reshape(shape) / volume
+    second_moment = np.cumsum(((factors - 1) / factors)[:, None] * innovation, axis=0)
+    residual = 0.5 * second_moment / factors[:, None]
+    reference = 0.5 * history["residual"].reshape(shape).mean(axis=0) / volume
+    require(
+        np.allclose(residual[-1], reference, rtol=1e-9, atol=1e-28),
+        "phase residual energy failed independent cycle accumulation check",
+    )
+    running = residual @ weights
+    step = np.sqrt(innovation @ weights) / factors
+    adjacent = np.sqrt(history["cycle_difference"].reshape(shape) @ weights / volume)
+    cycles = []
+    for i in range(plan.cycles):
+        cycles.append(
+            dict(
+                cycles=i + 1,
+                through_s=float(plan.times[(i + 1) * plan.phases - 1]),
+                adjacent_rms_m_s=float(adjacent[i]) if i else None,
+                phase_mean_change_rms_m_s=float(step[i]) if i else None,
+                residual_k_m2_s2=float(running[i]) if i else None,
+                residual_k_change_m2_s2=float(running[i] - running[i - 1]) if i >= 2 else None,
+            )
+        )
+    per_phase = []
+    for i, t in enumerate(plan.offsets):
+        row = dict(
+            phase=i + 1, phase_offset_s=float(t), weight=float(weights[i]), cycles=plan.cycles
+        )
+        for key in ("total", "coherent", "residual"):
+            row[key + "_k_m2_s2"] = float(0.5 * history[key][i :: plan.phases].mean() / volume)
+        per_phase.append(row)
+    return cycles, per_phase
 
 
 def tet_budget(data, mesh, plan, *, center="time", kinematic_viscosity=None, budget_mb=256):

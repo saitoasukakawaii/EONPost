@@ -5,12 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
-
 from . import __version__
-from .model import require
-from .output import destination, dump
-from .workflow import Options, inspect, run
 
 
 def _window(p):
@@ -61,10 +56,18 @@ def parser():
         default="time",
         help="POD 与 SPOD 减去时间均值或各相位均值",
     )
-    a.add_argument("--modes", type=int, default=6, help="保留 POD 阶数，0 关闭模态分析")
+    a.add_argument("--modes", type=int, default=6, help="保留 POD 阶数，0 仅关闭 POD")
     a.add_argument("--lumped", action="store_true", help="使用行和集总质量，默认一致质量")
     a.add_argument("--spod", type=int, metavar="LENGTH", help="SPOD 和 Welch 每段样本数")
     a.add_argument("--frequency", type=float, help="导出最邻近频点的 SPOD 模态，Hz")
+    a.add_argument("--dmd", type=int, metavar="RANK", help="启用精确 DMD，限制输入快照的数值秩")
+    a.add_argument("--dmd-delays", type=int, default=1, help="连续快照组成的状态长度，1 为普通 DMD")
+    a.add_argument(
+        "--dmd-center",
+        choices=("raw", "time", "phase"),
+        default="raw",
+        help="DMD 基准，默认使用原始速度",
+    )
     a.add_argument(
         "--tile-mb", type=float, default=256, help="分块计算的目标工作区 MiB，非总内存上限"
     )
@@ -119,6 +122,7 @@ def parser():
 
 
 def _load(path):
+    from .model import require
     from .reader import read_frame
 
     if path.suffix.lower() in (".pvtu", ".xdmf"):
@@ -139,6 +143,13 @@ def _load(path):
 def main(argv=None):
     p = parser()
     args = vars(p.parse_args(argv))
+    # Help and version queries should be immediate on a fresh installation.
+    import numpy as np
+
+    from .model import require
+    from .output import destination, dump
+    from .workflow import Options, inspect, run
+
     action, source, output = args.pop("action"), args.pop("source", None), args.pop("output", None)
     try:
         if action == "demo":
@@ -155,6 +166,8 @@ def main(argv=None):
                     wall_faces=(str(case / "wall_faces.csv"),),
                     budget=True,
                     spod=2 * truth["phases"],
+                    dmd=12,
+                    dmd_delays=4,
                     studio=True,
                     phase_fields=True,
                     name="脉动弯管 · 合成验证",
@@ -196,7 +209,11 @@ def main(argv=None):
             result = dict(
                 output=str(output),
                 frames=summary["frames"],
-                **{k: summary[k] for k in ("fluctuations", "pod", "spod", "notes") if k in summary},
+                **{
+                    k: summary[k]
+                    for k in ("fluctuations", "pod", "spod", "dmd", "notes")
+                    if k in summary
+                },
             )
         elif action == "extract":
             from .query import extract
