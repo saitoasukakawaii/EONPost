@@ -62,6 +62,7 @@ def test_verify_source_and_export_only(result, capsys):
         ("energy.csv", "total_k_m2_s2", "time integral"),
         ("spod.csv", "trace_m5_s2_Hz", "SPOD trace"),
         ("dmd.csv", "frequency_Hz", "dmd.csv frequency"),
+        ("phases.csv", "late_residual_k_m2_s2", "phase integral late"),
     ],
 )
 def test_inconsistent_tables_fail_closed(result, file, column, expected, capsys):

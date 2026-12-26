@@ -8,33 +8,40 @@ from .pod import metric_tiles
 from .statistics import center_block
 
 
+def _innovations(pulses):
+    """Difference from the preceding phase mean, anchored at this end."""
+    delta = pulses - pulses[:1]
+    if len(delta) > 1:
+        delta[1:] -= delta[:-1].cumsum(axis=0) / np.arange(1, len(delta))[:, None, None, None]
+    return delta.reshape((-1, *pulses.shape[2:]))
+
+
 def energy_history(data, mass, plan, *, budget_mb=256):
     """Per-frame ∫|u'|² for time and phase decompositions, without T×T matrices."""
     keys = ["total"] + (
-        ["residual", "coherent", "cycle_difference", "innovation"] if plan.phases else []
+        ["residual", "coherent", "cycle_difference", "innovation", "reverse_innovation"]
+        if plan.phases
+        else []
     )
     result = {key: np.zeros(plan.count) for key in keys}
     for rows, cols, small in metric_tiles(mass, plan.count, budget_mb / 2):
-        x = data[: plan.count, cols, :]
+        x = np.asarray(data[: plan.count, cols, :], dtype=float)
         _, total = center_block(x, plan, "time")
         fields = {"total": total}
         if plan.phases:
             _, residual = center_block(x, plan, "phase")
             diff = np.zeros_like(x)
             diff[plan.phases :] = x[plan.phases :] - x[: -plan.phases]
-            # d_n = u_n - mean(u_1 ... u_{n-1}) at each phase. Form d_n
-            # after subtracting the first cycle to avoid cancellation.
+            # Reverse cycles but preserve phase order. Do not subtract a
+            # large initial transient from a running moment to find a weak tail.
             pulses = x.reshape(plan.cycles, plan.phases, -1, 3)
-            dx = pulses - pulses[:1]
-            d = dx.copy()
-            d[1:] -= dx[:-1].cumsum(axis=0) / np.arange(1, plan.cycles)[:, None, None, None]
             fields.update(
                 residual=residual,
                 coherent=total - residual,
                 cycle_difference=diff,
-                innovation=d.reshape(x.shape),
+                innovation=_innovations(pulses),
+                reverse_innovation=_innovations(pulses[::-1]),
             )
-            del dx
         for name, field in fields.items():
             for c in range(3):
                 result[name] += np.einsum("tn,nt->t", field[:, rows, c], small @ field[:, :, c].T)
@@ -53,7 +60,7 @@ def energy_report(result, plan, volume):
     means = {
         k: float(0.5 * (plan.weights @ v) / volume)
         for k, v in result.items()
-        if k not in {"cycle_difference", "innovation"}
+        if k in {"total", "coherent", "residual"}
     }
     report = {k + "_k_m2_s2": v for k, v in means.items()}
     if plan.phases:
@@ -76,14 +83,21 @@ def phase_diagnostics(history, plan, volume):
     weights = plan.weights[: plan.phases] * plan.cycles
     factors = np.arange(1, plan.cycles + 1, dtype=float)
     innovation = history["innovation"].reshape(shape) / volume
-    second_moment = np.cumsum(((factors - 1) / factors)[:, None] * innovation, axis=0)
-    residual = 0.5 * second_moment / factors[:, None]
+
+    def running_energy(d):
+        second_moment = np.cumsum(((factors - 1) / factors)[:, None] * d, axis=0)
+        return 0.5 * second_moment / factors[:, None]
+
+    residual = running_energy(innovation)
+    tail = running_energy(history["reverse_innovation"].reshape(shape) / volume)
     reference = 0.5 * history["residual"].reshape(shape).mean(axis=0) / volume
     require(
-        np.allclose(residual[-1], reference, rtol=1e-9, atol=1e-28),
+        np.allclose(residual[-1], reference, rtol=1e-9, atol=1e-28)
+        and np.allclose(tail[-1], reference, rtol=1e-9, atol=1e-28),
         "phase residual energy failed independent cycle accumulation check",
     )
     running = residual @ weights
+    trailing = tail @ weights
     step = np.sqrt(innovation @ weights) / factors
     adjacent = np.sqrt(history["cycle_difference"].reshape(shape) @ weights / volume)
     cycles = []
@@ -95,6 +109,8 @@ def phase_diagnostics(history, plan, volume):
                 adjacent_rms_m_s=float(adjacent[i]) if i else None,
                 phase_mean_change_rms_m_s=float(step[i]) if i else None,
                 residual_k_m2_s2=float(running[i]) if i else None,
+                trailing_from_s=float(plan.times[-(i + 1) * plan.phases]),
+                trailing_residual_k_m2_s2=float(trailing[i]) if i else None,
                 residual_k_change_m2_s2=float(running[i] - running[i - 1]) if i >= 2 else None,
             )
         )
@@ -105,6 +121,10 @@ def phase_diagnostics(history, plan, volume):
         )
         for key in ("total", "coherent", "residual"):
             row[key + "_k_m2_s2"] = float(0.5 * history[key][i :: plan.phases].mean() / volume)
+        if plan.cycles >= 4:
+            half = plan.cycles // 2
+            row["early_residual_k_m2_s2"] = float(residual[half - 1, i])
+            row["late_residual_k_m2_s2"] = float(tail[half - 1, i])
         per_phase.append(row)
     return cycles, per_phase
 

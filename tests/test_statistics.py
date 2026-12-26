@@ -119,12 +119,20 @@ def test_running_cycle_diagnostics_against_direct_covariance(tetra):
     cycles, phases = phase_diagnostics(history, p, M.sum())
     assert len(phases) == 3 and len(cycles) == 5
     assert cycles[0]["residual_k_m2_s2"] is None
+    assert cycles[0]["trailing_residual_k_m2_s2"] is None
     for n in range(2, 6):
         x = U[:n]
         m = x.mean(axis=0)
         k = 0.5 * sq(x - m).mean(axis=0)
         row = cycles[n - 1]
         assert row["residual_k_m2_s2"] == pytest.approx(W @ k)
+        last = U[-n:]
+        tail = 0.5 * sq(last - last.mean(axis=0)).mean(axis=0)
+        assert row["trailing_residual_k_m2_s2"] == pytest.approx(W @ tail)
+        assert row["trailing_from_s"] == p.times[-n * p.phases]
+        if n == 2:
+            np.testing.assert_allclose(k, [r["early_residual_k_m2_s2"] for r in phases])
+            np.testing.assert_allclose(tail, [r["late_residual_k_m2_s2"] for r in phases])
         assert row["phase_mean_change_rms_m_s"] == pytest.approx(
             np.sqrt(W @ sq(m - x[:-1].mean(axis=0)))
         )
@@ -148,3 +156,20 @@ def test_pressure_variance_and_phase_mean():
     for j, (_, phase) in enumerate(phase_statistics(np.ones((9, 2, 3)), p, pressure=pressure)):
         np.testing.assert_allclose(phase["mean_pressure_Pa"], np.array([1e5, 2e5]) + 2 + j)
         np.testing.assert_allclose(phase["residual_pressure_rms_Pa"], 1)
+
+
+def test_reverse_innovation_preserves_quiet_tail_with_large_startup(tetra):
+    from eonpost.energy import phase_diagnostics
+
+    plan = sampling(np.arange(12.0) / 3, period=1.0)
+    u = np.zeros((4, 3, 4, 3))
+    u[0, :, :, 0] = 1e9
+    u[-1, :, :, 0] = 1e-10
+    mass = mass_matrix(tetra)
+    h = energy_history(u.reshape(-1, 4, 3), mass, plan, budget_mb=0.001)
+    cycles, phases = phase_diagnostics(h, plan, mass.sum())
+    np.testing.assert_allclose(cycles[1]["trailing_residual_k_m2_s2"], 1.25e-21, rtol=1e-13, atol=0)
+    np.testing.assert_allclose([r["early_residual_k_m2_s2"] for r in phases], 1.25e17, rtol=1e-13)
+    np.testing.assert_allclose(
+        [r["late_residual_k_m2_s2"] for r in phases], 1.25e-21, rtol=1e-13, atol=0
+    )

@@ -32,7 +32,7 @@ eonpost demo -o out/demo
 
 打开 `out/demo/analysis/report.html`。输入数据由本地脚本生成，包含一段弯管中的轴向脉动、螺旋运动和交替偏流。整段去均值后应有 3 个速度模态，按相位去均值后仅有 1 个。主频为 1.25 Hz。这是有已知答案的后处理测试场，未求解流体方程。
 
-在“波动与湍流”中切换速度 RMS、雷诺剪切应力、各向异性或压力波动。下方曲线可比较相邻拍和累计统计。在 POD 或 DMD 页选择“单模态速度”可逐帧播放该阶对速度的贡献。
+在“波动与湍流”中切换速度 RMS、雷诺剪切应力、各向异性或压力波动。从 4 拍起，报告会同时列出前后等长时窗各自的残差能。下方曲线可固定首拍或末拍，查看[改变统计时窗的影响](docs/validation.md#跨拍统计的时窗敏感性)。在 POD 或 DMD 页选择“单模态速度”可逐帧播放该阶对速度的贡献。
 
 ![弯管样例的 POD 模态、能量占比和时间系数](docs/bend.png)
 
@@ -89,7 +89,7 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 | `summary.json`、`history.csv` | 分析配置、版本、节点统计、时间窗口、体积、动能、压力、散度、螺旋度和可用时的黏性耗散 |
 | `instantaneous.vtu`、`flow/flow.pvd` | 当前坐标上的末帧及可选全序列。单元场包括速度梯度、涡量、应变率、Q、λ₂、λci 等 |
 | `analysis.vtu`、`energy.csv` | 参考构形上的均值、速度协方差、各向异性、RMS、波动能、强度、可选相位分解与参考域生产和耗散 |
-| `cycles.csv`、`phases.csv` | 到每一拍为止的累计残差能、相位均值变化、相邻拍速度差，以及每个相位的总波动能、相干能和残差能 |
+| `cycles.csv`、`phases.csv` | 前 n 拍和后 n 拍的残差能、相位均值变化、相邻拍速度差、逐相位能量及等长前后窗对照 |
 | `phase/phase.pvd` | 各相位的均值和残差统计。时间戳为相对第一帧的相位偏移 |
 | `pod_energy.csv`、`pod_coefficients.csv`、`pod.npz` | 通过数值秩检验的特征值、占比、保留模态、系数和权重。按相位中心化时另存 `phase_mean.npy` |
 | `spod.csv`、`coefficient_psd.csv` | 各频点谱能量和 POD 系数单边功率谱。指定频点的 SPOD 实部、虚部和模幅保存在 `analysis.vtu` |

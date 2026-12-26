@@ -83,6 +83,11 @@ def test_phase_end_to_end(tmp_path, capsys):
     assert report["sampling"]["duplicate_end"] and report["sampling"]["count"] == 32
     assert report["verification"]["frames_read_back"] == 33
     assert report["verification"]["comparison"] == "input"
+    windows = report["fluctuations"]["equal_windows"]
+    assert windows["cycles_each"] == 2
+    np.testing.assert_allclose(windows["early_s"], [0, 1.5])
+    np.testing.assert_allclose(windows["late_s"], [1.6, 3.1])
+    assert windows["early_residual_k_m2_s2"] == pytest.approx(windows["late_residual_k_m2_s2"])
     assert report["pod"]["rank"] == truth["phase_residual_rank"] and report["spod"]["blocks"] == 3
     assert report["spod"]["selected_frequency_Hz"] == pytest.approx(0.625)
     assert report["wall"]["faces"] == 2 * 4 * 3 * 4

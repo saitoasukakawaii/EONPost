@@ -190,6 +190,37 @@ def _statistics(grid, root, meta, plan):
         _check("cycle residual", float(cycles[-1]["residual_k_m2_s2"]), stats["residual_k_m2_s2"])
         phases = _rows(root / "phases.csv", plan.phases)
         _check("phase grid", _column(phases, "phase_offset_s"), plan.offsets)
+        if "trailing_from_s" in cycles[0]:
+            _check(
+                "trailing window times",
+                _column(cycles, "trailing_from_s"),
+                plan.times[:: plan.phases][::-1],
+                rtol=0,
+            )
+            early = _column(cycles[1:], "residual_k_m2_s2")
+            late = _column(cycles[1:], "trailing_residual_k_m2_s2")
+            _check("reverse accumulation", late[-1], stats["residual_k_m2_s2"])
+            # For two samples the individual deviations are +/- half
+            # the velocity difference at each phase.
+            rms = _column(cycles[1:], "adjacent_rms_m_s")
+            _check("first pair energy", early[0], rms[0] ** 2 / 8)
+            _check("last pair energy", late[0], rms[-1] ** 2 / 8)
+            if plan.cycles >= 4:
+                w = stats["equal_windows"]
+                n = plan.cycles // 2
+                require(w["cycles_each"] == n, "invalid equal-window length")
+                _check("first window", w["early_s"], plan.times[[0, n * plan.phases - 1]], rtol=0)
+                _check("last window", w["late_s"], plan.times[[-n * plan.phases, -1]], rtol=0)
+                for key, series in (
+                    ("early_residual_k_m2_s2", early),
+                    ("late_residual_k_m2_s2", late),
+                ):
+                    _check(key, w[key], series[n - 2])
+                    _check(
+                        "phase integral " + key,
+                        _column(phases, key) @ (plan.weights[: plan.phases] * plan.cycles),
+                        w[key],
+                    )
         for part in parts:
             k = part + "_k_m2_s2"
             _check(

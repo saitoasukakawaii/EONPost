@@ -382,10 +382,16 @@ function sidebar(){
     if(phase){
       metric(a,"相干波动能",number(U.coherent_k_m2_s2,5),"m²/s²");
       metric(a,"跨拍残差能",number(U.residual_k_m2_s2,5),"m²/s²");
+      const w=U.equal_windows;
+      if(w){
+        metric(a,"前 "+w.cycles_each+" 拍残差能",number(w.early_residual_k_m2_s2,5),"m²/s²");
+        metric(a,"后 "+w.cycles_each+" 拍残差能",number(w.late_residual_k_m2_s2,5),"m²/s²");
+      }
     }
     const source=components[field]?.source||"";
     a.append(dom("p","",source.endsWith("_barycentric")?"显示各向异性的分量权重。三个权重之和为 1，零波动点无定义。":
       source.endsWith("_covariance_m2_s2")?"R 表示速度协方差。−ρR 使用平均动量方程应力侧的符号。":
+      U.equal_windows?"前后等长时窗分别计算相位均值。若两段残差能相差很大，请检查启动过程和统计收敛。":
       "波动能按参考体积积分。图中节点场用于定位局部变化。"));
     const b=card(phase?"相邻心拍对照":"统计口径");
     if(phase){
@@ -506,9 +512,16 @@ function traces(){
     if(C.cycles){
       const c=C.cycles,p=C.phases,tc=c.map(r=>r.through_s),tp=p.map(r=>r.phase_offset_s);
       add("accumulated","累计各拍的残差能","m²/s²",c.map(r=>r.residual_k_m2_s2),tc,c.length-1);
+      const tail=c.slice().reverse();
+      add("trailing","从各拍起点至末拍的残差能","m²/s²",tail.map(r=>r.trailing_residual_k_m2_s2),tail.map(r=>r.trailing_from_s),0);
       add("change","新增一拍后的相位均值变化","mm/s",c.map(r=>r.phase_mean_change_rms_m_s==null?null:1e3*r.phase_mean_change_rms_m_s),tc,c.length-1);
       add("adjacent","相邻拍速度差 RMS","mm/s",c.map(r=>r.adjacent_rms_m_s==null?null:1e3*r.adjacent_rms_m_s),tc,c.length-1);
       add("phase_residual","各相位残差能","m²/s²",p.map(r=>r.residual_k_m2_s2),tp,frame%p.length);
+      if(U.equal_windows){
+        const n=U.equal_windows.cycles_each;
+        add("phase_early","前 "+n+" 拍 · 各相位残差能","m²/s²",p.map(r=>r.early_residual_k_m2_s2),tp,frame%p.length);
+        add("phase_late","后 "+n+" 拍 · 各相位残差能","m²/s²",p.map(r=>r.late_residual_k_m2_s2),tp,frame%p.length);
+      }
       add("phase_coherent","各相位相干波动能","m²/s²",p.map(r=>r.coherent_k_m2_s2),tp,frame%p.length);
     }
   }
@@ -537,6 +550,7 @@ function plot(){
   $("chartNote").textContent=spec?"频率 / Hz · 标记为导出频点":moving()?
     "时间 / s · 点击曲线查看该时刻的单模态速度贡献":playback?
     "时间 / s · "+x.length+" 个样本，"+indices.length+" 帧三维预览，点击曲线定位最近预览帧":
+    trace==="trailing"?"保留时窗的起点 / s · 固定末端，只剩一拍时无跨拍统计":
     phaseAxis?"相位偏移 / s · 以第一帧为零点":running?"每拍最后一个样本的时间 / s · 首拍没有跨拍统计":
     "时间 / s · "+x.length+" 个样本，移动指针读取数值";
   $("playbar").hidden=!playback||kind==="paths"||sampleCount()<2;
@@ -677,6 +691,11 @@ $("details").onclick=()=>{
     paragraph(t+ends+(S.sampling.mass==="lumped"?"行和集总质量。":"有限元一致质量。")+"处理了 "+S.sampling.count+" 个样本。");
     paragraph("强度以 √(2k/3) 除以"+(S.options.reference_speed!=null?S.options.reference_speed+" m/s":"局部平均速度模")+"。小于等于 "+S.options.speed_floor+" m/s 的分母标记为无效。协方差采用总体归一化。");
     if(P)paragraph("POD 减去"+(P.center==="time"?"时间均值":"同相位均值")+"。完整特征值表见 pod_energy.csv，时间系数见 pod_coefficients.csv。");
+    const w=U?.equal_windows;
+    if(w){
+      const span=t=>number(t[0],6)+" 至 "+number(t[1],6)+" s";
+      paragraph("等长时窗各含 "+w.cycles_each+" 拍，采样范围为 "+span(w.early_s)+" 和 "+span(w.late_s)+"。两段独立去除相位均值。"+(S.sampling.cycles%2?"中间一拍只在该对照中跳过。":"")+"残差能随时窗变化并不能单独说明流动转捩。");
+    }
   }
   b.append(dom("h3","","物理量"));
   paragraph("速度单位 m/s，压力单位 Pa。Q 取旋转与应变张量模平方之差的一半，λ₂ 取 S² + Ω² 的中间特征值。");

@@ -22,7 +22,7 @@ def _energy_rows(plan, h, volume):
             row["cycle"] = 1 + i // plan.phases
             row["phase_offset_s"] = plan.offsets[i % plan.phases]
         for k, v in h.items():
-            if k == "innovation":
+            if k in ("innovation", "reverse_innovation"):
                 continue
             if k == "cycle_difference":
                 row["cycle_difference_rms_m_s"] = (
@@ -107,6 +107,16 @@ def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress
         summary["fluctuations"]["last_residual_k_change_m2_s2"] = cycles[-1][
             "residual_k_change_m2_s2"
         ]
+        if plan.cycles >= 4:
+            half = plan.cycles // 2
+            row = cycles[half - 1]
+            summary["fluctuations"]["equal_windows"] = dict(
+                cycles_each=half,
+                early_s=[float(plan.times[0]), row["through_s"]],
+                late_s=[row["trailing_from_s"], float(plan.times[-1])],
+                early_residual_k_m2_s2=row["residual_k_m2_s2"],
+                late_residual_k_m2_s2=row["trailing_residual_k_m2_s2"],
+            )
     if opts.budget:
         nu = opts.viscosity / opts.density if opts.viscosity and opts.density else None
         center = "phase" if plan.phases else "time"
