@@ -40,7 +40,8 @@ eonpost demo -o out/demo
 
 ```bash
 eonpost analyze out/demo/input/bend/bend.pvd -o out/residual \
-  --period 0.8 --center phase --modes 3 --spod 48 --reconstruct
+  --period 0.8 --center phase --modes 3 --spod 48 --reconstruct --verify
+eonpost verify out/residual --against out/demo/input/bend/bend.pvd
 ```
 
 ## 分析已有流场
@@ -75,6 +76,7 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 - `--dmd 12` 在等间隔数据上运行精确 DMD，源快照秩上限为 12。默认原始速度，`--dmd-center time` 和 `--dmd-center phase` 分别去除整段和相位均值。`--dmd-delays 4` 用相邻四帧构造一个延迟状态。DMD 系数没有正交能量占比的含义，需检查单步与全时窗误差。
 - `--series` 另存逐帧派生场。`--probe X Y Z` 可重复，采样固定空间位置，域外值留空。`--no-report` 适合仅需机器读取结果的批任务。单帧输入只计算瞬时量。
 - `--wall-faces` 从 CSV 读取 `node_a,node_b,node_c,region`。壁面剪切全部通过原始速度场重算。面文件要覆盖目标壁面，避免混入入口、出口。第一次观测前的剪切历史不可恢复。
+- `--verify` 在发布前读回原始快照和导出量，失败则不保留残缺结果。结果写入 `summary.json` 中的 `verification` 及报告的“计算说明”。事后可随时用 `eonpost verify 结果目录` 做[只读复核](docs/validation.md#对自己的分析结果做复核)，指定 `--against 原始索引` 再核对原始输入。
 
 ## 文件与物理含义
 

@@ -42,7 +42,7 @@ struct Settings {
     var modes = 6
     var dmd = false, dmdRank = 12, delays = 1, dmdCenter = "raw"
     var phase = false, budget = false, phaseFields = false, reconstruction = false
-    var studio = true, series = false, uniform = false, lumped = false
+    var studio = true, series = false, uniform = false, lumped = false, verify = false
     var vascular = false, wall = false, spectrum = false
     var map = "", faces: [String] = []
     var name = ""
@@ -60,6 +60,7 @@ struct Settings {
         segment = h.spod.map(String.init) ?? ""
         spectrum = h.spod != nil
         dmd = demo
+        verify = demo
         delays = demo ? 4 : 1
         wallStart = number(h.wall_start)
         map = h.vascular_map ?? ""
@@ -88,6 +89,7 @@ struct Settings {
             guard !map.isEmpty else { throw Problem("请选择截面映射。") }
             args += ["--vascular-map", map]
         }
+        if verify { args.append("--verify") }
         guard data.frames > 1 else { return args }
         try value(start,"start","起始时间",positive:false)
         try value(end,"end","截止时间",positive:false)

@@ -293,6 +293,8 @@ struct Inspector: View {
                         Divider()
                         section("结果文件",icon:"square.and.arrow.down") {
                             TextField("报告标题",text:$settings.name).textFieldStyle(.roundedBorder)
+                            Toggle("读回原始快照复核",isOn:$settings.verify)
+                                .help("将再次读取输入并核对导出量。复核通过后保存，详细误差见报告的计算说明。")
                             Toggle("EONStudio 静态视图",isOn:$settings.studio)
                             if d.frames > 1 {
                                 Toggle("逐帧瞬时场",isOn:$settings.series)

@@ -162,7 +162,28 @@ def test_xdmf_payload(tmp_path, swirl):
     f = read_frame(e.path)
     f.check(swirl)
     np.testing.assert_array_equal(f.velocity, swirl.velocity)
+    descriptor = e.path.read_text()
+    for changed, message in [
+        (descriptor.replace(":/Volume/connectivity", ":/Fields/pressure"), "reference"),
+        (descriptor.replace('Format="HDF"', 'Dimensions="2 4" Format="HDF"'), "dimensions"),
+        (
+            descriptor.replace(
+                "</Topology>", '</Topology><Attribute Name="pressure" Center="Cell"/>'
+            ),
+            "association",
+        ),
+    ]:
+        e.path.write_text(changed)
+        with pytest.raises(ValueError, match=message):
+            read_frame(e.path)
+    e.path.write_text(descriptor)
     with h5py.File(tmp_path / "output.data.1.h5", "r+") as h:
         h["Mesh/algebra_node_id"][1] = 5
     with pytest.raises(ValueError, match="row order"):
+        read_frame(e.path)
+    with h5py.File(tmp_path / "output.data.1.h5", "r+") as h:
+        h["Mesh/algebra_node_id"][1] = 1
+        h.move("Fields", "ActualFields")
+        h["Fields"] = h5py.SoftLink("/ActualFields")
+    with pytest.raises(ValueError, match="nonlocal HDF5 group Fields"):
         read_frame(e.path)

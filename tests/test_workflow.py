@@ -58,6 +58,7 @@ def test_phase_end_to_end(tmp_path, capsys):
         "--phase-fields",
         "--series",
         "--reconstruct",
+        "--verify",
         "--vascular-map",
         str(case / "vascular.map"),
         "--wall-faces",
@@ -80,6 +81,8 @@ def test_phase_end_to_end(tmp_path, capsys):
         payload(out)["summary"] == report and str(tmp_path) not in (out / "report.html").read_text()
     )
     assert report["sampling"]["duplicate_end"] and report["sampling"]["count"] == 32
+    assert report["verification"]["frames_read_back"] == 33
+    assert report["verification"]["comparison"] == "input"
     assert report["pod"]["rank"] == truth["phase_residual_rank"] and report["spod"]["blocks"] == 3
     assert report["spod"]["selected_frequency_Hz"] == pytest.approx(0.625)
     assert report["wall"]["faces"] == 2 * 4 * 3 * 4
@@ -132,7 +135,8 @@ def test_single_frame_missing_pressure_safe_title(tmp_path, swirl):
     save_grid(src, grid)
     title = '弯管 </script><em id="unexpected"> & 🚀'
     out = tmp_path / "single"
-    summary = run(src, out, Options(studio=True, name=title))
+    summary = run(src, out, Options(studio=True, name=title, verify=True))
+    assert summary["verification"]["frames_read_back"] == 1
     assert "sampling" not in summary and not summary["mesh"]["pressure"]
     assert "analysis.vtu" not in {f.name for f in out.iterdir()}
     assert "pressure" not in pv.read(out / "instantaneous.vtu").point_data
@@ -184,7 +188,10 @@ def test_constant_field_is_rank_zero(tmp_path, swirl):
     out.close()
     final = tmp_path / "result"
     final.mkdir()
-    report = run(out.path, final, Options(reconstruct=True, spod=4))
+    report = run(
+        out.path, final, Options(reconstruct=True, spod=4, dmd=2, dmd_center="time", verify=True)
+    )
+    assert report["dmd"]["retained_modes"] == 0
     assert report["pod"]["retained_modes"] == report["spod"]["retained_modes"] == 0
     assert report["pod"]["first_fraction"] is None
     assert not get_csv(final / "pod_energy.csv")
@@ -195,7 +202,7 @@ def test_constant_field_is_rank_zero(tmp_path, swirl):
         ].max()
         == 0
     )
-    summary = run(out.path, tmp_path / "stats", Options(modes=0, report=False))
+    summary = run(out.path, tmp_path / "stats", Options(modes=0, report=False, verify=True))
     assert "pod" not in summary and not (tmp_path / "stats/report.html").exists()
     assert summary["fluctuations"]["total_k_m2_s2"] == 0
 
@@ -233,7 +240,9 @@ def test_spod_without_snapshot_gram(tmp_path, monkeypatch):
         raise AssertionError("unexpected T×T Gram matrix")
 
     monkeypatch.setattr(eonpost.analysis, "temporal_gram", forbidden)
-    report = run(src / truth["source"], tmp_path / "spod", Options(modes=0, spod=16, period=0.8))
+    report = run(
+        src / truth["source"], tmp_path / "spod", Options(modes=0, spod=16, period=0.8, verify=True)
+    )
     assert "pod" not in report and report["spod"]["selected_frequency_Hz"] == pytest.approx(1.25)
     assert report["spod"]["parseval_relative_error"] < 1e-12
     assert not (tmp_path / "spod/coefficient_psd.csv").exists()
@@ -253,7 +262,15 @@ def test_exported_dmd_coefficients_with_independent_pod_baseline(tmp_path, cente
     run(
         src,
         target,
-        Options(modes=3, period=0.8, dmd=10, dmd_delays=4, dmd_center=center, reconstruct=True),
+        Options(
+            modes=3,
+            period=0.8,
+            dmd=10,
+            dmd_delays=4,
+            dmd_center=center,
+            reconstruct=True,
+            verify=True,
+        ),
     )
     s = payload(target)
     report = s["summary"]["dmd"]

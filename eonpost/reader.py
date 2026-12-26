@@ -195,11 +195,44 @@ def _xdmf(path, velocity, pressure):
         topology is not None and topology.get("TopologyType") == "Tetrahedron",
         "expected EON Tet4 XDMF volume",
     )
-    filenames = set()
-    for item in volume.iter("DataItem"):
+    filenames, datasets = set(), {}
+    # The EON HDF5 layout is fixed. Check that the XDMF labels and paths
+    # describe it so that other readers cannot silently show another field.
+    for parent in volume:
+        if parent.tag == "Topology":
+            expected = "Volume/connectivity"
+        elif parent.tag == "Geometry":
+            require(parent.get("GeometryType") == "XYZ", "expected EON XYZ geometry")
+            expected = "Mesh/coordinates"
+        elif parent.tag == "Attribute":
+            label = parent.get("Name", "")
+            require(label and "/" not in label and "\\" not in label, "invalid EON attribute name")
+            if label in ("physical_tag", "mesh_element_id"):
+                group = "Volume"
+            elif label in ("mesh_node_id", "algebra_node_id", "owner"):
+                group = "Mesh"
+            else:
+                group = "Fields"
+            require(
+                parent.get("Center") == ("Cell" if group == "Volume" else "Node"),
+                f"invalid XDMF association for {label}",
+            )
+            expected = group + "/" + label
+        else:
+            continue
+        items = parent.findall("DataItem")
+        require(
+            len(items) == 1 and expected not in datasets,
+            f"missing or duplicate XDMF data for {expected}",
+        )
+        item = items[0]
         require(item.get("Format") == "HDF", "expected EON HDF5 reference")
         fields = (item.text or "").strip().split(":")
-        require(len(fields) == 2, "invalid HDF5 reference")
+        require(
+            len(fields) == 2 and fields[1] == "/" + expected,
+            f"invalid HDF5 reference for {expected}",
+        )
+        datasets[expected] = tuple(map(int, item.get("Dimensions", "").split()))
         filenames.add(_local(path.parent, fields[0], {".h5"}))
     require(len(filenames) == 1, "expected one HDF5 payload per EON snapshot")
     with h5py.File(filenames.pop(), "r") as h:
@@ -210,7 +243,7 @@ def _xdmf(path, velocity, pressure):
                 f"missing or nonlocal HDF5 group {group}",
             )
 
-        def read(name):
+        def dataset(name):
             parent, key = name.split("/")
             require(
                 isinstance(h[parent].get(key, getlink=True), h5py.HardLink),
@@ -224,7 +257,14 @@ def _xdmf(path, velocity, pressure):
                 and d.dtype.kind in "fiu",
                 f"expected local numeric data in {name}",
             )
-            return d[:]
+            return d
+
+        for key, shape in datasets.items():
+            d = dataset(key)
+            require(not shape or d.shape == shape, f"XDMF dimensions differ from HDF5 for {key}")
+
+        def read(name):
+            return dataset(name)[:]
 
         xyz = read("Mesh/coordinates")
         p = {n: read("Mesh/" + n) for n in ("mesh_node_id", "algebra_node_id", "owner")}

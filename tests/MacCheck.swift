@@ -102,6 +102,8 @@ struct MacCheck {
         guard model.folder == folder,model.progress==1,
               let rank = try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.pod.rank") as? Int,
               rank == 1 else { throw Problem("Phase run failed") }
+        guard try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.verification.verified") as? Bool == true
+              else { throw Problem("Source readback failed") }
         _ = try await web.evaluateJavaScript("document.querySelector('[data-tab=pod]').click()")
         try await snapshot("result")
 

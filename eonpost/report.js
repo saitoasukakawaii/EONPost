@@ -655,6 +655,14 @@ $("details").onclick=()=>{
   const paragraph=s=>b.append(dom("p","",s));
   paragraph(S.frames+" 个原始快照。三维预览取 "+indices.length+" 帧，使用 VTK 生成三角面与插值切面。图中数值为单精度显示，定量分析请查阅 CSV 与 VTU。");
   S.notes.forEach(paragraph);
+  if(S.verification?.verified){
+    const v=S.verification;
+    b.append(dom("h3","","计算结果复核"));
+    paragraph("发布前读回 "+v.frames_read_back+" 帧原始数据，导出量核对通过。此检查不判断空间、时间或统计收敛性。");
+    if(v.velocity_mean_defect_m_s!=null)paragraph("加权速度均值的最大偏差为 "+number(v.velocity_mean_defect_m_s,4)+" m/s。速度协方差的最大偏差为 "+number(v.covariance_max_error_m2_s2,4)+" m²/s²。");
+    if(v.pod_relative_reconstruction_error!=null)paragraph("从导出模态和系数重算的 POD 相对误差为 "+number(100*v.pod_relative_reconstruction_error,5)+"%。");
+    if(v.dmd_fit_relative_error!=null)paragraph("从复模态和系数重算的 DMD 样本内误差为 "+number(100*v.dmd_fit_relative_error,5)+"%。");
+  }
   if(S.sampling){
     b.append(dom("h3","","时间与空间权重"));
     const uniform=S.sampling.scheme.includes("uniform");

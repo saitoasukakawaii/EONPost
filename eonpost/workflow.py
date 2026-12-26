@@ -54,6 +54,7 @@ class Options:
     probes: tuple = ()
     studio: bool = False
     report: bool = True
+    verify: bool = False
     name: str | None = None
 
     def selection(self, source):
@@ -387,8 +388,15 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                 analysis = final
             if opts.studio:
                 _write_studio(root, analysis, summary)
+            del data, pressure
+            if opts.verify:
+                from .verify import verify
+
+                progress(0.92, "读回原始快照并复核导出结果")
+                dump(root / "summary.json", summary)
+                summary["verification"] = verify(root, against=source)
             if opts.report:
-                progress(0.93, "生成可离线打开的流场报告")
+                progress(0.97, "生成可离线打开的流场报告")
                 from .report import write_report
 
                 write_report(
@@ -405,7 +413,6 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
                     preview,
                     dynamics,
                 )
-            del data, pressure
         dump(root / "summary.json", summary)
     progress(1.0, "完成")
     return summary

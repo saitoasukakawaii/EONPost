@@ -25,6 +25,9 @@ def parser():
     sub = p.add_subparsers(dest="action", required=True)
     demo = sub.add_parser("demo", help="生成四拍弯管合成场并完成端到端检验")
     demo.add_argument("-o", "--output", type=Path, required=True, help="新建或空目录")
+    verify = sub.add_parser("verify", help="只读复核已导出的统计量、壁面量和模态")
+    verify.add_argument("source", type=Path, help="包含 summary.json 的结果目录")
+    verify.add_argument("--against", type=Path, help="读入原始流场，独立核对均值、协方差和模态重构")
     q = sub.add_parser("inspect", help="核对输入格式、活跃节点、场和时刻")
     _window(q)
     q.add_argument("--all", action="store_true", help="逐帧检查拓扑、参考坐标及单元几何")
@@ -93,6 +96,7 @@ def parser():
     )
     a.add_argument("--studio", action="store_true", help="同时输出 EONStudio 的 result.eonview")
     a.add_argument("--no-report", action="store_false", dest="report", help="仅生成数值结果")
+    a.add_argument("--verify", action="store_true", help="发布前逐帧读回原始快照，核对导出数据")
     a.add_argument("--progress", action="store_true", help="在标准错误流显示进度")
     a.add_argument(
         "--use-case", action="store_true", help="用已匹配的算例配置补齐物性、周期和血管数据"
@@ -168,6 +172,7 @@ def main(argv=None):
                     spod=2 * truth["phases"],
                     dmd=12,
                     dmd_delays=4,
+                    verify=True,
                     studio=True,
                     phase_fields=True,
                     name="脉动弯管 · 合成验证",
@@ -179,6 +184,10 @@ def main(argv=None):
                 result = dict(
                     report=str(output / "analysis/report.html"), case=truth, pod=summary["pod"]
                 )
+        elif action == "verify":
+            from .verify import verify
+
+            result = verify(source, **args)
         elif action == "inspect":
             check_all = args.pop("all")
             suggest = args.pop("suggest")
@@ -211,7 +220,7 @@ def main(argv=None):
                 frames=summary["frames"],
                 **{
                     k: summary[k]
-                    for k in ("fluctuations", "pod", "spod", "dmd", "notes")
+                    for k in ("fluctuations", "pod", "spod", "dmd", "verification", "notes")
                     if k in summary
                 },
             )
