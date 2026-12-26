@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'">
+<title>EON Post · 流场分析</title>
+<style>%%CSS%%</style>
+</head>
+<body>
+<header><div class="wrap head">
+<div class="brand"><svg viewBox="0 0 40 40" width="35" height="35" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#006863"/><g fill="none" stroke-linecap="round" stroke-width="2.4"><path stroke="#c5f7ed" d="M8 15Q14 7 21 11T32 9M8 22Q14 14 21 18T32 16"/><path stroke="#70e6ba" d="M8 29Q14 21 21 25T32 23"/></g></svg>EON<span>Post</span></div>
+<h1 id="title"></h1><div class="spacer"></div>
+<button id="export" class="action"><svg viewBox="0 0 18 18"><path d="M9 2v9m-3-3 3 3 3-3M3 11v4h12v-4"/></svg>保存视图</button>
+<button id="details" class="action">计算说明</button>
+</div></header>
+<main class="wrap">
+<div id="meta"></div>
+<nav id="tabs" aria-label="分析模块"></nav>
+<div class="workspace">
+<section class="viewer">
+<div class="controls">
+<select id="field" aria-label="显示物理量"></select><div class="spacer"></div>
+<div id="geometry" class="switch"><button data-kind="cut">剖面</button><button data-kind="shell">表面</button><button data-kind="paths">流线</button></div>
+<button id="reset" class="icon" aria-label="恢复视角" title="恢复视角"><svg viewBox="0 0 20 20"><path d="M5 5a7 7 0 1 1-1.6 7M5 1v5h5"/></svg></button>
+</div>
+<div class="stage" id="stage">
+<canvas id="scene" aria-label="可旋转的流场图"></canvas>
+<div class="overlay" id="viewInfo"></div>
+<div id="readout" hidden></div>
+<div id="orientation"></div>
+<div class="legend"><div class="row"><span id="min"></span><span id="unit"></span><span id="max"></span></div><div id="scale"></div></div>
+</div>
+<div class="status"><span id="stamp"></span><span class="spacer"></span><label id="lockLabel"><input type="checkbox" id="lock" checked>固定色标</label><label><input type="checkbox" id="wire">网格</label></div>
+</section>
+<aside id="side"></aside>
+</div>
+<section id="trend" class="panel">
+<div class="trendHead"><div><h2 id="chartTitle"></h2><div class="hint" id="chartNote"></div></div><div class="spacer"></div><select id="trace" aria-label="曲线类型"></select><button class="action" id="csv">导出 CSV</button></div>
+<div id="graph"></div>
+<div class="playbar" id="playbar"><button class="round" id="play" aria-label="播放或暂停">▶</button><button id="prev" class="step" aria-label="上帧">‹</button><input type="range" id="time" min="0" aria-label="预览帧"><button id="next" class="step" aria-label="下帧">›</button><output id="cursor"></output></div>
+</section>
+<div id="caution"></div>
+<footer><span id="version"></span><span>研究用数据分析 · SI 单位</span></footer>
+</main>
+<dialog id="dialog"><div class="row"><h2>计算说明</h2><button class="action" id="close">关闭</button></div><div id="bodyText"></div></dialog>
+<script type="application/json" id="records">%%DATA%%</script>
+<script>%%JS%%</script>
+</body></html>

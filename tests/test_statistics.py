@@ -1,0 +1,95 @@
+import numpy as np
+import pytest
+
+from eonpost.energy import energy_history, tet_budget
+from eonpost.fem import mass_matrix
+from eonpost.statistics import phase_statistics, sampling, statistics
+
+
+def test_irregular_weights_and_stress():
+    t = np.array([0.0, 1.0, 4.0])
+    plan = sampling(t)
+    np.testing.assert_allclose(plan.weights, [0.125, 0.5, 0.375])
+    u = t[:, None, None] * np.array([1.0, -2.0, 0])
+    z = statistics(u, plan, density=5.0, reference_speed=4)
+    variance = 2.5
+    np.testing.assert_allclose(z["mean_velocity_m_s"], [[2, -4, 0]])
+    assert z["total_covariance_m2_s2"][0, 0, 1] == pytest.approx(-2 * variance)
+    assert z["total_k_m2_s2"][0] == pytest.approx(0.5 * 5 * variance)
+    assert z["total_intensity"][0] == pytest.approx(np.sqrt(5 * variance / 3) / 4)
+    assert z["total_stress_Pa"][0, 0, 1] == pytest.approx(10 * variance)
+    np.testing.assert_allclose(z["total_barycentric"], [[1.0, 0, 0]], atol=1e-14)
+
+
+def test_isotropic_and_stagnation_masks():
+    x = np.vstack((np.eye(3), -np.eye(3)))[:, None]
+    p = sampling(np.arange(6), weighting="uniform")
+    z = statistics(x, p)
+    assert z["total_intensity_valid"][0] == 0
+    assert z["total_k_m2_s2"][0] == pytest.approx(0.5)
+    np.testing.assert_allclose(
+        z["total_barycentric"], [[0.0, 0.0, 1.0]], rtol=0, atol=4 * np.finfo(float).eps
+    )
+    q = statistics(np.ones_like(x), p)
+    assert not q["total_anisotropy_valid"].any()
+    assert not q["total_intensity"].any()
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_phase_decomposition_removes_deterministic_pulse(closed):
+    t = np.r_[0.0, 0.1, 0.4, 0.8, 1.0, 1.1, 1.4, 1.8, 2.0][: 8 + int(closed)]
+    plan = sampling(t, period=1.0)
+    assert plan.duplicate_end == closed and plan.cycles == 2 and plan.phases == 4
+    np.testing.assert_allclose(plan.weights[:4] * 2, [0.15, 0.2, 0.35, 0.30])
+    x = np.tile(np.array([1.0, 4.0, 2.0, -1.0]), 3)[: len(t), None, None] * np.array([1.0, 1.0, 0])
+    z = statistics(x, plan)
+    np.testing.assert_array_equal(z["residual_k_m2_s2"], 0.0)
+    np.testing.assert_allclose(z["total_k_m2_s2"], z["coherent_k_m2_s2"])
+    x[:4, :, 2] += 3.0
+    x[4:8, :, 2] -= 3.0
+    z = statistics(x, plan)
+    np.testing.assert_allclose(z["residual_k_m2_s2"], 4.5)
+    np.testing.assert_allclose(
+        z["total_covariance_m2_s2"],
+        z["coherent_covariance_m2_s2"] + z["residual_covariance_m2_s2"],
+        rtol=2e-15,
+        atol=1e-15,
+    )
+    np.testing.assert_array_equal(
+        z["total_covariance_m2_s2"], z["total_covariance_m2_s2"].transpose(0, 2, 1)
+    )
+    fields = list(phase_statistics(x, plan))
+    assert len(fields) == 4
+    for _, out in fields:
+        np.testing.assert_allclose(out["residual_k_m2_s2"], 4.5)
+
+
+@pytest.mark.parametrize(
+    "t,period",
+    [
+        ([0.0, 1.0, 1.0], None),
+        ([0.0, 1.0, np.nan], None),
+        ([0, 0.5, 1.0, 1.6], 1.0),
+        ([0, 0.5, 1.0], 1.0),
+        ([0, 0.25, 0.5, 0.75, 1.0, 1.25], 1.0),
+        ([0, 1, 2], -1),
+    ],
+)
+def test_malformed_time(t, period):
+    with pytest.raises(ValueError):
+        sampling(t, period=period)
+
+
+def test_exact_strain_loss_and_production(tetra):
+    # U = (2y,0,0), u' = ±(3y,4,0); Rxy=12y and <y>_cell = 1/4.
+    y = tetra.reference[:, 1]
+    m = np.column_stack([2 * y, 0 * y, 0 * y])
+    f = np.column_stack([3 * y, np.full(4, 4.0), 0 * y])
+    a = np.stack([m - f, m + f])
+    p = sampling([0.0, 1.0])
+    result = tet_budget(a, tetra, p, kinematic_viscosity=0.01)
+    assert result["reference_dissipation_m2_s3"][0] == pytest.approx(0.09)
+    assert result["reference_production_m2_s3"][0] == pytest.approx(-6.0)
+    assert result["reference_k_m2_s2"][0] == pytest.approx(0.5 * (0.9 + 16))
+    hist = energy_history(a, mass_matrix(tetra), p, budget_mb=0.0003)
+    np.testing.assert_allclose(hist["total"], (16 + 0.9) / 6)
