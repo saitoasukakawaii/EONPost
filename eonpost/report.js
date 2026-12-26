@@ -272,7 +272,13 @@ $("export").onclick=()=>{
   const [lo,hi]=range(currentMesh());
   g.fillText(number(lo),.28*w,h-1.8*size);g.textAlign="right";g.fillText(number(hi),.72*w,h-1.8*size);
   g.textAlign="center";g.fillText(description()[1],w/2,h-1.8*size);
-  download(out.toDataURL(),"eonpost-"+tab+".png");
+  const filename="eonpost-"+tab+".png";
+  out.toBlob(blob=>{
+    if(!blob)return;
+    const url=URL.createObjectURL(blob);
+    download(url,filename);
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  },"image/png");
 };
 
 function card(title,badge){
@@ -486,7 +492,7 @@ $("csv").onclick=()=>{
   const {x,y,key,unit}=chartData;
   const text=[(tab==="spod"?"frequency_Hz":"time_s")+","+key+"_"+unit,...x.map((v,i)=>v+","+(y[i]??""))].join("\n");
   const url=URL.createObjectURL(new Blob(["\uFEFF"+text],{type:"text/csv;charset=utf-8"}));
-  download(url,"eonpost-"+tab+"-"+key+".csv");setTimeout(()=>URL.revokeObjectURL(url),2000);
+  download(url,"eonpost-"+tab+"-"+key+".csv");setTimeout(()=>URL.revokeObjectURL(url),60000);
 };
 function pause(){clearInterval(clock);clock=null;$("play").textContent="▶";}
 function seek(j){

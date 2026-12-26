@@ -77,6 +77,21 @@ python scripts/verify_native.py case/elastic out/cycles > out/checks.json
 
 弓部的时间中心化 POD 首阶占 97.9009%，6 阶保留 99.9927%，相对速度波动重构误差为 0.85454%。80 帧窗、40 帧重叠得到 3 个分段，SPOD 主频为 1.25 Hz。相邻拍间速度差 RMS 从 1.342 降至 0.416、0.122 mm/s。跨拍残差占整段波动能约 0.0319%，其中仍包含启动效应。不能据此断言已达到湍流统计稳定。
 
+## 并行 I/O 与 ParaView
+
+另外以同一小型流固模型实跑 6 步 EONSim。串行二进制 VTU、两进程 ASCII PVTU、两进程并行 HDF5 分别记录 655、692、655 条节点数据，经流体域筛选都得到 270 个活跃点和 696 个四面体。两套双进程结果的全部坐标、速度和压力逐值相等。串行相对双进程的最大绝对差依次为 1.39×10⁻¹⁷ m、2.68×10⁻¹⁵ m/s 和 6.82×10⁻¹³ Pa。以 0.053 s 为壁面起点对 HDF5 的输出和求解器日志另行比较，涉及 36 条区域、48 条截面和 440 条壁面记录，共 7,220 项数值与标志。
+
+```bash
+python scripts/compare_series.py case/parallel.pvd case/hdf.series.xdmf --exact
+python scripts/compare_series.py case/serial.pvd case/parallel.pvd
+```
+
+安装了 ParaView 后，可用随附的 `pvpython` 载入结果，调用其 [Integrate Variables 滤镜](https://www.paraview.org/paraview-docs/latest/python/paraview.simple.__init__.IntegrateVariables.html) 独立检查几何体积、均压和若干场积分。此项检查限制为 Tet4。对单元派生值的积分验证的是文件传递和积分过程，原始梯度另有解析测试。ParaView 6.2.1 读入弯管、弓部、双腔与 6 步 HDF5 案例转换结果，末帧体积及均压最大绝对差分别为 1.49×10⁻¹⁹ m³ 和 3.64×10⁻¹² Pa。
+
+```bash
+pvpython --disable-registry scripts/verify_paraview.py out/demo/analysis
+```
+
 ### 审查中固定下来的回归条件
 
 1. 流固联合输出中只使用流体单元实际引用的节点。当前坐标已含位移，瞬时体积和壁面计算不重复加位移。

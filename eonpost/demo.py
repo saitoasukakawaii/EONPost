@@ -104,6 +104,8 @@ def generate(folder, *, radial=6, axial=24, phases=24):
         definition = dict(
             source="bend/bend.pvd",
             kind="manufactured",
+            density=1060.0,
+            viscosity=0.0035,
             period_s=period,
             phases=phases,
             cycles=4,

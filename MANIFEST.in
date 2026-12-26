@@ -1,0 +1,5 @@
+include README.md
+recursive-include docs *.md *.png
+recursive-include scripts *.py *.sh
+recursive-include tests *.py *.swift
+recursive-include macOS *.sh *.swift *.md *.py *.plist

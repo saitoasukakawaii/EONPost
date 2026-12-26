@@ -22,6 +22,10 @@ test = ["pytest>=8", "ruff>=0.11", "meshio>=5.3"]
 [project.scripts]
 eonpost = "eonpost.cli:main"
 
+[project.urls]
+Repository = "https://github.com/saitoasukakawaii/EONPost"
+Documentation = "https://github.com/saitoasukakawaii/EONPost/blob/main/docs/methods.md"
+
 [tool.setuptools]
 packages = ["eonpost"]
 

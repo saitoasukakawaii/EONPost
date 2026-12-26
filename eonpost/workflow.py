@@ -11,6 +11,7 @@ import numpy as np
 
 from . import __version__
 from .analysis import analyze_time
+from .cases import resolve
 from .flow import analyze_frame
 from .model import require
 from .output import Collection, destination, dump, save_grid, studio, table
@@ -138,7 +139,9 @@ def describe(frame):
     )
 
 
-def inspect(source, opts=Options(), *, check_all=False):
+def inspect(source, opts=Options(), *, check_all=False, suggest=False):
+    case = resolve(source, discover=suggest)
+    source = case.source
     items = opts.selection(source)
     first = read_frame(items[0].path, velocity=opts.velocity, pressure=opts.pressure)
     if check_all:
@@ -152,7 +155,7 @@ def inspect(source, opts=Options(), *, check_all=False):
             analyze_frame(frame, swirl=False)
     t = np.array([e.time for e in items])
     dt = np.diff(t)
-    return dict(
+    result = dict(
         file=Path(source).name,
         frames=len(items),
         first_s=float(t[0]),
@@ -161,6 +164,9 @@ def inspect(source, opts=Options(), *, check_all=False):
         inspected_frames=len(items) if check_all else 1,
         mesh=describe(first),
     )
+    if suggest:
+        result["suggestions"] = case.suggestions(items, result["mesh"])
+    return result
 
 
 def _summary(source, opts, first, items, plan):
@@ -253,6 +259,7 @@ def _write_studio(root, grid, summary):
 
 def run(source, output, opts=Options(), *, progress: Callable = lambda fraction, label: None):
     """Analyze original volume fields and atomically publish a new result folder."""
+    source = resolve(source).source
     items = opts.selection(source)
     plan = opts.plan(items)
     with destination(output) as root:

@@ -14,7 +14,9 @@ from .workflow import Options, inspect, run
 
 
 def _window(p):
-    p.add_argument("source", type=Path, help="流体 .pvd / .pvtu / .vtu / EON .xdmf")
+    p.add_argument(
+        "source", type=Path, help="流体 .pvd / .pvtu / .vtu / EON .xdmf / .eoncase / .json"
+    )
     p.add_argument("--start", type=float, help="起始时间，秒（含）")
     p.add_argument("--end", type=float, help="截止时间，秒（含）")
     p.add_argument("--stride", type=int, default=1, help="快照步幅")
@@ -31,6 +33,9 @@ def parser():
     q = sub.add_parser("inspect", help="核对输入格式、活跃节点、场和时刻")
     _window(q)
     q.add_argument("--all", action="store_true", help="逐帧检查拓扑、参考坐标及单元几何")
+    q.add_argument(
+        "--suggest", action="store_true", help="读取同算例的物性、周期、壁面和区域配置建议"
+    )
     a = sub.add_parser("analyze", help="生成瞬时场、统计量、POD、频谱与离线报告")
     _window(a)
     a.add_argument("-o", "--output", type=Path, required=True, help="新建或空结果目录")
@@ -86,6 +91,9 @@ def parser():
     a.add_argument("--studio", action="store_true", help="同时输出 EONStudio 的 result.eonview")
     a.add_argument("--no-report", action="store_false", dest="report", help="仅生成数值结果")
     a.add_argument("--progress", action="store_true", help="在标准错误流显示进度")
+    a.add_argument(
+        "--use-case", action="store_true", help="用已匹配的算例配置补齐物性、周期和血管数据"
+    )
     e = sub.add_parser("extract", help="对 VTU / PVTU 做 VTK 剖切、等值面、阈值、采样线或流线")
     e.add_argument("source", type=Path)
     e.add_argument(
@@ -141,8 +149,8 @@ def main(argv=None):
                 truth = generate(case)
                 options = Options(
                     period=truth["period_s"],
-                    density=1060.0,
-                    viscosity=0.0035,
+                    density=truth["density"],
+                    viscosity=truth["viscosity"],
                     vascular_map=str(case / "vascular.map"),
                     wall_faces=(str(case / "wall_faces.csv"),),
                     budget=True,
@@ -160,15 +168,29 @@ def main(argv=None):
                 )
         elif action == "inspect":
             check_all = args.pop("all")
-            result = inspect(source, Options(**args), check_all=check_all)
+            suggest = args.pop("suggest")
+            result = inspect(source, Options(**args), check_all=check_all, suggest=suggest)
         elif action == "analyze":
             verbose = args.pop("progress")
+            use_case = args.pop("use_case")
 
             def progress(value, text):
                 if verbose:
                     print(f"{value:.3f} {text}", file=sys.stderr, flush=True)
 
             args["probes"] = tuple(args["probes"] or ())
+            if use_case:
+                hints = inspect(source, Options(**args), suggest=True)["suggestions"]
+                for message in hints["messages"]:
+                    print(message, file=sys.stderr)
+                for key in ("density", "viscosity", "period", "vascular_map"):
+                    if args[key] is None:
+                        args[key] = hints[key]
+                if not args["wall_faces"] and args["viscosity"] is not None:
+                    args["wall_faces"] = hints["wall_faces"]
+                    if args["wall_start"] is None:
+                        args["wall_start"] = hints["wall_start"]
+                source = Path(hints["source"])
             args["wall_faces"] = tuple(args["wall_faces"])
             summary = run(source, output, Options(**args), progress=progress)
             result = dict(

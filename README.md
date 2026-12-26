@@ -4,7 +4,7 @@
 
 **技术选型**　VTK 负责非结构网格读写、插值、剖切和流线。PyVista 提供 Python 过滤器和三维窗口。EONPost 负责分片所有权、流固域筛选、单元积分、统计与模态分析。批处理不需要启动图形界面、PETSc 或 ParaView。
 
-[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [算例生成器](eonpost/demo.py)
+[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [Mac 桌面版](macOS/README.md) · [算例生成器](eonpost/demo.py)
 
 ## 安装
 
@@ -21,6 +21,8 @@ eonpost --help
 ```
 
 Windows 下可使用 `.venv\Scripts\python.exe -m eonpost`。已安装包之后也可从任意目录调用 `python -m eonpost`。
+
+macOS 14 及以上、安装 Swift 6 后可运行 `bash macOS/build.sh build/desktop`，随后打开 `build/desktop/EONPost.app`。图形版内置弯管样例，支持选择数据、预览、设置分析参数和保存结果。默认构建依赖上述 Python 环境，另有[包含 Python 和 VTK 的独立构建](macOS/README.md#本机独立包)。
 
 ## 直接试用
 
@@ -47,6 +49,13 @@ eonpost analyze case/elastic.pvd -o out/arch --modes 6 --studio --progress
 ```
 
 打开 `out/arch/report.html` 即可查看物理场、剖面、流线、波动能、模态占比与时间系数。HTML 无需联网。浏览器内可拖动旋转、滚轮缩放、悬停读数、切换物理量和导出曲线。`studio/result.eonview` 可由 EONStudio 打开。每次运行使用新的或空的输出目录。
+
+若已有求解器 JSON 或 `eon.anatomical-case.v1` 清单，可直接查找已生成的流体文件。程序只读取数据。发现多套输出时，请明确选择索引。普通 `analyze` 只使用显式给出的物性等选项。`--use-case` 用匹配的配置补齐缺省物性、可用周期、区域映射和壁面文件，显式选项优先。建议的 SPOD 窗长仍需用 `--spod` 指定。
+
+```bash
+eonpost inspect case/anatomy.eoncase --suggest
+eonpost analyze case/anatomy.eoncase --use-case --studio -o out/with-config
+```
 
 下例对应一组合成弓部算例，周期 0.8 s，输出间隔 0.02 s，五拍共 200 帧。使用第 2 至 5 拍做相位统计，末拍做壁面统计。请按自己的数据设置时间、密度和动力黏度。
 
