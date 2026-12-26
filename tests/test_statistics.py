@@ -93,3 +93,12 @@ def test_exact_strain_loss_and_production(tetra):
     assert result["reference_k_m2_s2"][0] == pytest.approx(0.5 * (0.9 + 16))
     hist = energy_history(a, mass_matrix(tetra), p, budget_mb=0.0003)
     np.testing.assert_allclose(hist["total"], (16 + 0.9) / 6)
+
+
+def test_tiny_same_phase_variation_survives_large_pulsation():
+    # Subtraction of a global offset first would erase the difference at phase 1.
+    plan = sampling([0.0, 1.0, 2.0, 3.0], period=2.0)
+    data = np.zeros((4, 1, 3))
+    data[:, 0, 0] = [1.0e10, 1.0e-9, 1.0e10, 3.0e-9]
+    z = statistics(data, plan)
+    np.testing.assert_allclose(z["residual_k_m2_s2"], [2.5e-19], rtol=1e-14, atol=0)

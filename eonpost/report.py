@@ -54,17 +54,31 @@ def _pair(grid, axis, origin, point_keys, cell_keys, *, speed=False):
 def _lines(peak):
     """Start streamlines at distributed interior cell centers, biased toward fast flow."""
     grid = peak.grid()
-    centers = grid.cell_centers()
-    # cell_centers alone does not interpolate nodal velocity.
-    u = centers.sample(grid)["velocity"]
+    # Bound seed selection independent of the volume size. A vertex average
+    # is an interior seed for convex cells. Evaluate velocity with the VTK
+    # interpolation functions and discard invalid seeds on warped elements.
+    import pyvista as pv
+
+    rng = np.random.default_rng(41)
+    ids = np.sort(rng.choice(grid.n_cells, min(grid.n_cells, 4096), replace=False))
+    candidates = []
+    offset = 0
+    for block in peak.mesh.blocks.values():
+        local = ids[(ids >= offset) & (ids < offset + len(block))] - offset
+        if len(local):
+            candidates.append(peak.xyz[block[local]].mean(axis=1))
+        offset += len(block)
+    centers = pv.PolyData(np.vstack(candidates)).sample(grid, locator="static_cell")
+    u = centers["velocity"]
     speed = np.linalg.norm(u, axis=1)
+    speed[centers["vtkValidPointMask"] == 0] = 0
     if speed.max() <= 1.0e-12:
         return None
     good = np.flatnonzero(speed > max(0.005 * speed.max(), np.percentile(speed, 30)))
     if not len(good):
         good = np.flatnonzero(speed > 0)
     # Reproducible coverage, independent of VTK random point sources.
-    choice = np.random.default_rng(41).choice(
+    choice = rng.choice(
         good,
         min(120, len(good)),
         replace=False,

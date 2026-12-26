@@ -4,6 +4,8 @@
 
 **技术选型**　VTK 负责非结构网格读写、插值、剖切和流线。PyVista 提供 Python 过滤器和三维窗口。EONPost 负责分片所有权、流固域筛选、单元积分、统计与模态分析。批处理不需要启动图形界面、PETSc 或 ParaView。
 
+[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [算例生成器](eonpost/demo.py)
+
 ## 安装
 
 建议在独立的 Python 3.12 环境中运行。可使用 pip 或 uv。
@@ -19,6 +21,23 @@ eonpost --help
 ```
 
 Windows 下可使用 `.venv\Scripts\python.exe -m eonpost`。已安装包之后也可从任意目录调用 `python -m eonpost`。
+
+## 直接试用
+
+```bash
+eonpost demo -o out/demo
+```
+
+打开 [示例界面](docs/bend.png) 所示的 `out/demo/analysis/report.html`。输入数据由本地脚本生成，包含一段弯管中的轴向脉动、螺旋运动和交替偏流。整段去均值后应有 3 个速度模态，按相位去均值后仅有 1 个。主频为 1.25 Hz。这是有已知答案的后处理测试场，未求解流体方程。
+
+![弯管样例的 POD 模态、能量占比和时间系数](docs/bend.png)
+
+用同一份输入复核跨拍残差和速度重构。
+
+```bash
+eonpost analyze out/demo/input/bend/bend.pvd -o out/residual \
+  --period 0.8 --center phase --modes 3 --spod 48 --reconstruct
+```
 
 ## 分析已有流场
 

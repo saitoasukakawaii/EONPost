@@ -56,6 +56,23 @@ class Options:
         return entries(source, self.start, self.end, self.stride)
 
     def plan(self, items):
+        require(
+            all(
+                x is None or (np.isfinite(x) and x > 0)
+                for x in (self.density, self.viscosity, self.reference_speed)
+            ),
+            "density, viscosity and reference speed must be positive",
+        )
+        require(np.isfinite(self.speed_floor) and self.speed_floor >= 0, "invalid speed floor")
+        require(
+            not self.wall_faces or self.viscosity is not None, "wall traction requires --viscosity"
+        )
+        if self.probes:
+            xyz = np.asarray(self.probes, dtype=float)
+            require(
+                xyz.ndim == 2 and xyz.shape[1] == 3 and np.all(np.isfinite(xyz)),
+                "invalid probe coordinates",
+            )
         require(isinstance(self.modes, int) and self.modes >= 0, "mode count must be nonnegative")
         require(np.isfinite(self.tile_mb) and self.tile_mb > 0, "invalid tile memory")
         require(self.center in ("time", "phase"), "unknown POD center")
@@ -64,7 +81,8 @@ class Options:
             "phase outputs or phase centering require --period",
         )
         require(
-            self.modes or not (self.spod or self.reconstruct), "SPOD and reconstruction require POD"
+            self.modes or not (self.spod is not None or self.reconstruct),
+            "SPOD and reconstruction require POD",
         )
         require(self.spod is not None or self.frequency is None, "--frequency requires --spod")
         require(self.wall_faces or self.wall_start is None, "--wall-start requires --wall-faces")

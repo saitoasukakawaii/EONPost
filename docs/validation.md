@@ -1,0 +1,85 @@
+# 复核 EONPost
+
+## 无求解器的公开测试
+
+在项目根目录完成 [安装](../README.md#安装) 后运行以下命令。样例输入、输出和临时缓存不入库。
+
+```bash
+python -m pytest -q
+ruff check eonpost tests scripts
+ruff format --check eonpost tests scripts
+node --check eonpost/report.js
+eonpost demo -o out/demo
+eonpost analyze out/demo/input/bend/bend.pvd -o out/residual \
+  --period .8 --center phase --spod 48 --modes 3 --reconstruct
+```
+
+Node 仅用于前端语法检查。弯管样例包含 1,225 个节点、5,184 个四面体和 4 个周期。每周期 24 个相位，含终点共 97 帧，统计使用 96 帧。三种空间分布分别乘以独立的时间信号。其中两项每拍相同，另一项隔拍换号。由此独立预知去均值后的秩为 3，跨拍残差的秩为 1。
+
+在 Apple Silicon、Python 3.12、NumPy 2.5.5、SciPy 1.18.1、VTK 9.7.3、PyVista 0.49.3 下，默认算例第一模态占比为 96.7605%，3 阶相对重构误差为 8.11×10⁻¹⁶，质量正交误差为 1.11×10⁻¹⁵，SPOD 选中 1.25 Hz。不同线性代数库的末位舍入、模态符号和简并子空间基可能不同。
+
+| 检查对象 | 与实现独立的参照 |
+|---|---|
+| [体单元与涡判据](../tests/test_flow.py) | 仿射速度、刚体旋转、压缩、解析几何和积分 |
+| [输入](../tests/test_io.py) | 两个 MPI 分片与共享节点、乱序和不活跃点、meshio 回读、按 EON 数据集约定构造的 XDMF/HDF5 |
+| [统计量](../tests/test_statistics.py) | 非等间隔梯形权重、各向同性和单分量、跨拍零残差、线性剪切的生产与耗散 |
+| [模态](../tests/test_modal.py) | 直接加权 SVD、复 SVD、奇偶采样窗、Parseval、截断与零方差 |
+| [壁面和截面](../tests/test_vascular.py) | 解析移动面、坐标旋转、非整帧起点、反向与零剪切、故意错误的外部剪切列 |
+| [VTK 查询](../tests/test_query.py) | 法向反转、恰在边界的平面、多连通面、探针越界与结果回读 |
+| [工作流](../tests/test_workflow.py) | CLI 端到端重构、NPZ 和 VTK 逐点对照、报告转义、无压力单帧、异常回滚和输出保护 |
+
+### 在 macOS 上验收报告与 EONStudio
+
+```bash
+mkdir -p build
+swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+  tests/ReportCheck.swift -o build/check-report
+build/check-report out/demo/analysis/report.html build/desktop 1280 1180
+build/check-report out/demo/analysis/report.html build/mobile 390 844
+```
+
+仅在自己生成的报告上运行此检查。它在不持久化数据的 WKWebView 内依次切换可用页签、物理量、几何显示和模态，检查 JavaScript 错误与页面溢出，导出各页截图以供复核。另有 EONStudio 源码时，可与其实际读取器共同编译下列探针。EONStudio 接口为 v1 单场静态视图。半剖面按单元中心选取完整单元，避免引入文件格式不支持的新节点。实体剖切请用 `extract slice`。
+
+```bash
+swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+  ../EONStudio/macOS/Sources/Dataset.swift tests/StudioCheck.swift -o build/check-studio
+build/check-studio out/demo/analysis/studio
+```
+
+## 与 EONSim 求解器逐项比较
+
+以下是另两组本地合成流固算例的审查结果，原始求解文件不随仓库发布。它们检验后处理对原始离散场的解释，不用于论证物理收敛或临床有效性。
+
+| 设置 | 三分支弓部 | 双腔模型 |
+|---|---:|---:|
+| 选中时窗 | 0.82–4.00 s | 0.84–4.00 s |
+| 间隔与帧数 | 0.02 s × 160 帧 | 0.04 s × 80 帧 |
+| 活跃流体节点 / 文件节点 | 1,475 / 4,221 | 672 / 1,120 |
+| 四面体 | 5,568 | 2,388 |
+| 区域时刻 / 截面时刻 / 壁面数 | 960 / 1,280 / 1,760 | 320 / 2,560 / 832 |
+| 时序和壁面核对值数 | 43,344 | 35,136 |
+| 区域体积最大绝对差，m³ | 3.12×10⁻¹⁹ | 8.05×10⁻²¹ |
+| 区域均压最大绝对差，Pa | 1.11×10⁻¹⁰ | 6.25×10⁻¹³ |
+| 绝对螺旋度积分最大绝对差，m⁴/s² | 2.12×10⁻²⁰ | 3.31×10⁻²³ |
+| 截面相对流量最大绝对差，m³/s | 2.03×10⁻²⁰ | 4.24×10⁻²² |
+| 扫掠体积最大绝对差，m³ | 2.07×10⁻²⁵ | 3.23×10⁻²⁷ |
+| TAWSS 最大绝对差，Pa | 6.94×10⁻¹⁷ | 1.73×10⁻¹⁷ |
+| OSI 最大绝对差 | 3.89×10⁻¹⁶ | 5.55×10⁻¹⁶ |
+| RRT 最大绝对差，Pa⁻¹ | 0.0134 | 25.9 |
+| RRT 最大相对差 | 5.80×10⁻¹² | 2.67×10⁻¹⁰ |
+
+两组都使用周期 0.8 s、密度 1060 kg/m³、动力黏度 0.0035 Pa·s，壁面统计为 3.2 至 4.0 s。比较脚本按时间及物理编号匹配，壁面只用三个节点编号定位。同一时间须有完整的区域、截面和壁面集合。首帧前一个区间的端点不在选中时窗内，因此首帧相对流量和扫掠量留空，后续要求连续的求解器输出。RRT 涉及极小净剪切的倒数，应同时查看两种误差。核对中最大误差与容差的比值约 0.0268。具体每列容差见 [verify_native.py](../scripts/verify_native.py)。
+
+```bash
+# 先按 README 的四拍命令生成 out/cycles。参数是文件名前缀，不含 .pvd。
+python scripts/verify_native.py case/elastic out/cycles > out/checks.json
+```
+
+弓部的时间中心化 POD 首阶占 97.9009%，6 阶保留 99.9927%，相对速度波动重构误差为 0.85454%。80 帧窗、40 帧重叠得到 3 个分段，SPOD 主频为 1.25 Hz。相邻拍间速度差 RMS 从 1.342 降至 0.416、0.122 mm/s。跨拍残差占整段波动能约 0.0319%，其中仍包含启动效应。不能据此断言已达到湍流统计稳定。
+
+### 审查中固定下来的回归条件
+
+1. 流固联合输出中只使用流体单元实际引用的节点。当前坐标已含位移，瞬时体积和壁面计算不重复加位移。
+2. VTK 在平面恰与入口重合时可能给出空剖面。反向求交后仍按用户指定法向积分。多个分离管段默认取最近的连通域。
+3. 微弱 SPOD 频率在先形成时间相关矩阵再做频域变换时会遭遇严重相消。现在从分块速度直接变换，对保留模态重做质量正交化，以复 SVD 和 Parseval 双重核验。
+4. 同相位差值优先在同相位原始样本内计算，避免脉动均值吞掉小幅跨拍信号。标量屏蔽、常量流场及不完整作业均有单独测试。

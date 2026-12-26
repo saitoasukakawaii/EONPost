@@ -26,6 +26,8 @@ def parser():
     p = argparse.ArgumentParser(prog="eonpost", description="EON 流场后处理 · 输入输出采用 SI 单位")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="action", required=True)
+    demo = sub.add_parser("demo", help="生成四拍弯管合成场并完成端到端检验")
+    demo.add_argument("-o", "--output", type=Path, required=True, help="新建或空目录")
     q = sub.add_parser("inspect", help="核对输入格式、活跃节点、场和时刻")
     _window(q)
     q.add_argument("--all", action="store_true", help="逐帧检查拓扑、参考坐标及单元几何")
@@ -129,9 +131,34 @@ def _load(path):
 def main(argv=None):
     p = parser()
     args = vars(p.parse_args(argv))
-    action, source, output = args.pop("action"), args.pop("source"), args.pop("output", None)
+    action, source, output = args.pop("action"), args.pop("source", None), args.pop("output", None)
     try:
-        if action == "inspect":
+        if action == "demo":
+            from .demo import generate
+
+            with destination(output) as root:
+                case = root / "input"
+                truth = generate(case)
+                options = Options(
+                    period=truth["period_s"],
+                    density=1060.0,
+                    viscosity=0.0035,
+                    vascular_map=str(case / "vascular.map"),
+                    wall_faces=(str(case / "wall_faces.csv"),),
+                    budget=True,
+                    spod=2 * truth["phases"],
+                    studio=True,
+                    phase_fields=True,
+                    name="脉动弯管 · 合成验证",
+                )
+                summary = run(case / truth["source"], root / "analysis", options)
+                require(
+                    summary["pod"]["rank"] == truth["pod_rank"], "unexpected synthetic POD rank"
+                )
+                result = dict(
+                    report=str(output / "analysis/report.html"), case=truth, pod=summary["pod"]
+                )
+        elif action == "inspect":
             check_all = args.pop("all")
             result = inspect(source, Options(**args), check_all=check_all)
         elif action == "analyze":

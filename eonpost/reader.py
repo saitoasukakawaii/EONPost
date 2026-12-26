@@ -203,12 +203,17 @@ def _xdmf(path, velocity, pressure):
         filenames.add(_local(path.parent, fields[0], {".h5"}))
     require(len(filenames) == 1, "expected one HDF5 payload per EON snapshot")
     with h5py.File(filenames.pop(), "r") as h:
+        for group in ("Mesh", "Volume", "Fields"):
+            require(
+                isinstance(h.get(group, getlink=True), h5py.HardLink)
+                and isinstance(h[group], h5py.Group),
+                f"missing or nonlocal HDF5 group {group}",
+            )
 
         def read(name):
             parent, key = name.split("/")
             require(
-                isinstance(h.get(parent, getlink=True), h5py.HardLink)
-                and isinstance(h[parent].get(key, getlink=True), h5py.HardLink),
+                isinstance(h[parent].get(key, getlink=True), h5py.HardLink),
                 f"missing or nonlocal dataset {name}",
             )
             d = h[name]
@@ -224,7 +229,7 @@ def _xdmf(path, velocity, pressure):
         xyz = read("Mesh/coordinates")
         p = {n: read("Mesh/" + n) for n in ("mesh_node_id", "algebra_node_id", "owner")}
         for name in {velocity, pressure, "mesh_displacement", "displacement"}:
-            if name in h["Fields"]:
+            if h["Fields"].get(name, getlink=True) is not None:
                 p[name] = read("Fields/" + name)
         require(
             np.array_equal(p["algebra_node_id"], np.arange(len(xyz))),

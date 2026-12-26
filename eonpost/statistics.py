@@ -168,6 +168,7 @@ def statistics(
     include deterministic motion and do not in general represent turbulence.
     """
     _shape(data, plan)
+    require(isinstance(chunk, int) and chunk > 0, "chunk size must be positive")
     n = data.shape[1]
     mean = np.empty((n, 3))
     total = np.empty((n, 3, 3))
@@ -185,7 +186,10 @@ def statistics(
         mean[ids], fluct = center_block(u, plan, "time")
         total[ids] = cov(fluct, plan.weights)
         if plan.phases:
-            locked, noise = center_block(fluct, plan, "phase")
+            # Take differences *within* phase before subtracting the time
+            # mean. The pulsatile excursion can dwarf beat-to-beat variations.
+            _, noise = center_block(u, plan, "phase")
+            locked = fluct.reshape(plan.cycles, plan.phases, -1, 3).mean(axis=0)
             residual[ids] = cov(noise, plan.weights)
             coherent[ids] = cov(locked, plan.weights[: plan.phases] * plan.cycles)
     output = {"mean_velocity_m_s": mean, "mean_speed_m_s": np.linalg.norm(mean, axis=1)}
