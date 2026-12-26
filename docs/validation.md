@@ -134,6 +134,24 @@ python scripts/compare_series.py case/serial.pvd case/parallel.pvd
 pvpython --disable-registry scripts/verify_paraview.py out/demo/analysis
 ```
 
+若启用了 `--series`，脚本还会在取样口径相同时运行 [Temporal Statistics](https://www.paraview.org/paraview-docs/latest/python/paraview.simple.html#paraview.simple.TemporalStatistics)。先检查时刻和每个输出位置的节点编号，随后逐节点比较三分量平均速度、三分量 RMS、由标准差计算的总波动能，以及可用的均压和压力 RMS。ParaView 默认给各帧等权。若 `flow.pvd` 比统计序列多一个重复相位端点，或 `energy.csv` 的权重不等，`temporal.status` 会记录为 `skipped` 并标明理由，其他积分检查照常执行。没有输出完整时序时不执行此项检查。
+
+在上述弓部、双腔算例上共核对 19,323 个标量值。两者合计的最大绝对差如下。此项对照独立于与求解器日志的 85,700 项比较。沿 ALE 的同一节点做统计，不能把结果解释为固定空间点的时间统计。
+
+| 节点量 | 两组数据中的最大绝对差 |
+|---|---:|
+| 速度均值，m/s | 8.33×10⁻¹⁷ |
+| 速度 RMS，m/s | 5.55×10⁻¹⁷ |
+| 总波动能，m²/s² | 5.21×10⁻¹⁸ |
+| 平均压力，Pa | 1.10×10⁻¹¹ |
+| 压力 RMS，Pa | 1.09×10⁻¹² |
+
+```bash
+eonpost analyze case/elastic.pvd --start .82 --end 4 --period .8 \
+  --series --verify -o out/check-arch
+pvpython --disable-registry scripts/verify_paraview.py out/check-arch
+```
+
 ### 审查中固定下来的回归条件
 
 1. 流固联合输出中只使用流体单元实际引用的节点。当前坐标已含位移，瞬时体积和壁面计算不重复加位移。
