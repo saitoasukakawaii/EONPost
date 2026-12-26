@@ -25,6 +25,12 @@ def parser():
     sub = p.add_subparsers(dest="action", required=True)
     demo = sub.add_parser("demo", help="生成四拍弯管合成场并完成端到端检验")
     demo.add_argument("-o", "--output", type=Path, required=True, help="新建或空目录")
+    bench = sub.add_parser("benchmark", help="用 Taylor–Green 解析衰减涡做网格收敛检验")
+    bench.add_argument("-o", "--output", type=Path, required=True, help="新建或空目录")
+    bench.add_argument("--levels", type=int, nargs="+", default=[8, 16, 32], help="每方向分段数")
+    bench.add_argument(
+        "--no-report", action="store_false", dest="report", help="跳过最细网格的离线报告"
+    )
     verify = sub.add_parser("verify", help="只读复核已导出的统计量、壁面量和模态")
     verify.add_argument("source", type=Path, help="包含 summary.json 的结果目录")
     verify.add_argument("--against", type=Path, help="读入原始流场，独立核对均值、协方差和模态重构")
@@ -184,6 +190,10 @@ def main(argv=None):
                 result = dict(
                     report=str(output / "analysis/report.html"), case=truth, pod=summary["pod"]
                 )
+        elif action == "benchmark":
+            from .benchmark import benchmark
+
+            result = benchmark(output, **args)
         elif action == "verify":
             from .verify import verify
 

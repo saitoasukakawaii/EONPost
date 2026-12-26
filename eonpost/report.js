@@ -3,6 +3,12 @@
 const $ = id => document.getElementById(id);
 const D = JSON.parse($("records").textContent), S = D.summary, H = D.timeline, C = D.charts;
 const T = H.map(r=>r.time_s), U = S.fluctuations, P = S.pod, B = S.spod;
+// Keep one display scale for the entire time record, including CSV downloads.
+const bounds = S.mesh.reference_bounds_m;
+const smallDomain = Math.max(...bounds[1].map((x,i)=>x-bounds[0][i])) < 1;
+const units = smallDomain
+  ? {length:"mm",area:"mm²",volume:"mL",flux:"mL/s",energy:"mJ",power:"mW",lengthScale:1e3,areaScale:1e6,volumeScale:1e6,energyScale:1e3}
+  : {length:"m",area:"m²",volume:"m³",flux:"m³/s",energy:"J",power:"W",lengthScale:1,areaScale:1,volumeScale:1,energyScale:1};
 const indices = Object.keys(D.flow).map(Number).sort((a,b)=>a-b);
 const number = (x,k=4) => {
   if(x==null || !Number.isFinite(x)) return "—";
@@ -203,7 +209,7 @@ function draw(){
   const timeLabel=tab==="wall"?stamp(S.wall.start_s)+" – "+stamp(S.wall.end_s):tab==="pod"?"POD  "+(mode+1):tab==="dmd"?"DMD  "+(dynamic+1)+"  ·  "+number(C.dmd[dynamic].frequency_Hz)+" Hz":tab==="spod"?number(B.selected_frequency_Hz)+" Hz  ·  第 "+(band+1)+" 阶":tab==="stats"?"参考构形":stamp(T[frame]);
   info.append(dom("span","",timeLabel+(moving()?"  ·  "+stamp(C.t[sample]):"")));
   const step=lines?2:3;
-  $("orientation").textContent=kind==="cut"?axis+" = "+number(D.center[D.normal]*1e3)+" mm":lines?"瞬时流线":"外表面";
+  $("orientation").textContent=kind==="cut"?axis+" = "+number(D.center[D.normal]*units.lengthScale)+" "+units.length:lines?"瞬时流线":"外表面";
   $("stamp").textContent=fmt(tri.length/step)+(lines?" 条线段":" 个三角面")+" · 拖动旋转，滚轮缩放";
   const [l,r]=S.mesh.reference_bounds_m;
   const scaleX=r[axes[0]]-l[axes[0]],scaleY=r[axes[1]]-l[axes[1]];
@@ -356,11 +362,11 @@ function sidebar(){
   const r=H[frame];
   if(tab==="flow"){
     const a=card("当前流场",frame===D.peak?"动能峰值帧":"第 "+(frame+1)+" 帧");
-    if(r.kinetic_J!=null)big(a,number(r.kinetic_J*1e3,5),"mJ","全域动能");
+    if(r.kinetic_J!=null)big(a,number(r.kinetic_J*units.energyScale,5),units.energy,"全域动能");
     else big(a,number(r.kinetic_integral_m5_s2/r.volume_m3,5),"m²/s²","单位质量动能的体积平均");
-    metric(a,"流体体积",number(r.volume_m3*1e6,6),"mL");
+    metric(a,"流体体积",number(r.volume_m3*units.volumeScale,6),units.volume);
     if(r.mean_pressure_Pa!=null)metric(a,"平均压力",number(r.mean_pressure_Pa,6),"Pa");
-    if(r.viscous_loss_W!=null)metric(a,"黏性耗散功率",number(r.viscous_loss_W*1000),"mW");
+    if(r.viscous_loss_W!=null)metric(a,"黏性耗散功率",number(r.viscous_loss_W*units.energyScale),units.power);
     metric(a,"散度 RMS",number(r.rms_divergence_s_inv),"s⁻¹");
     const b=card("旋转与螺旋运动");
     metric(b,"平均涡量平方的一半",number(r.mean_enstrophy_s2_inv),"s⁻²");
@@ -454,9 +460,9 @@ function sidebar(){
     setOptions(pick,Object.keys(C.sections).map(k=>[k,"截面 "+k]),section);
     pick.onchange=()=>{section=pick.value;sidebar();plot();};a.append(pick);
     const [t,q,qr,p,area]=C.sections[section][frame];
-    big(a,number(q*1e6,5),"mL/s","空间流量 · "+stamp(t));
-    metric(a,"相对流量",qr==null?"—":number(qr*1e6,5),"mL/s");
-    metric(a,"面积",number(area*1e6,6),"mm²");
+    big(a,number(q*units.volumeScale,5),units.flux,"空间流量 · "+stamp(t));
+    metric(a,"相对流量",qr==null?"—":number(qr*units.volumeScale,5),units.flux);
+    metric(a,"面积",number(area*units.areaScale,6),units.area);
     metric(a,"平均压力",number(p,6),"Pa");
     const b=card("方向与参考系");
     b.append(dom("p","","正向由映射文件中的所属四面体指向面外。相对流量扣除网格在快照间隔内的后向差分速度。第一帧没有前一时刻，保留为空。"));
@@ -486,10 +492,10 @@ function traces(){
   }
   if(tab==="sections"){
     const a=C.sections[section],v=(i,k=1)=>a.map(row=>row[i]==null?null:row[i]*k);
-    add("spatial","截面 "+section+" · 空间流量","mL/s",v(1,1e6));
-    add("relative","截面 "+section+" · 相对流量","mL/s",v(2,1e6));
+    add("spatial","截面 "+section+" · 空间流量",units.flux,v(1,units.volumeScale));
+    add("relative","截面 "+section+" · 相对流量",units.flux,v(2,units.volumeScale));
     add("pressure","截面 "+section+" · 平均压力","Pa",v(3));
-    add("area","截面 "+section+" · 面积","mm²",v(4,1e6));
+    add("area","截面 "+section+" · 面积",units.area,v(4,units.areaScale));
     return all;
   }
   if(tab==="stats"){
@@ -507,14 +513,14 @@ function traces(){
     }
   }
   if(tab==="wall")return all;
-  if(H[0].kinetic_J!=null)add("kinetic","全域动能","mJ",H.map(r=>r.kinetic_J*1e3));
+  if(H[0].kinetic_J!=null)add("kinetic","全域动能",units.energy,H.map(r=>r.kinetic_J*units.energyScale));
   else add("kinetic","单位质量动能","m²/s²",H.map(r=>r.kinetic_integral_m5_s2/r.volume_m3));
   add("p","平均压力","Pa",H.map(r=>r.mean_pressure_Pa));
-  add("volume","流体体积","mL",H.map(r=>r.volume_m3*1e6));
+  add("volume","流体体积",units.volume,H.map(r=>r.volume_m3*units.volumeScale));
   add("enstrophy","平均涡量平方的一半","s⁻²",H.map(r=>r.mean_enstrophy_s2_inv));
   add("helicity","绝对螺旋度积分","m⁴/s²",H.map(r=>r.H_absolute_m4_s2));
   add("div","散度均方根","s⁻¹",H.map(r=>r.rms_divergence_s_inv));
-  if(H[0].viscous_loss_W!=null)add("loss","黏性耗散功率","mW",H.map(r=>r.viscous_loss_W*1e3));
+  if(H[0].viscous_loss_W!=null)add("loss","黏性耗散功率",units.power,H.map(r=>r.viscous_loss_W*units.energyScale));
   return all;
 }
 function plot(){

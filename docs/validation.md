@@ -21,6 +21,7 @@ Node 仅用于前端语法检查。弯管样例包含 1,225 个节点、5,184 �
 | 检查对象 | 与实现独立的参照 |
 |---|---|
 | [体单元与涡判据](../tests/test_flow.py) | 仿射速度、刚体旋转、压缩、解析几何和积分 |
+| [Taylor–Green 衰减涡](taylor-green.md) | 从解析解写出 VTU，比较五级空间分辨率的插值、梯度、能量及谱模态 |
 | [输入](../tests/test_io.py) | 两个 MPI 分片与共享节点、乱序和不活跃点、meshio 回读、按 EON 数据集约定构造的 XDMF/HDF5 |
 | [统计量](../tests/test_statistics.py) | 非等间隔梯形权重、各向同性和单分量、跨拍零残差、线性剪切的生产与耗散 |
 | [模态](../tests/test_modal.py) | 直接加权 SVD、复 SVD、奇偶采样窗、Parseval、截断与零方差 |

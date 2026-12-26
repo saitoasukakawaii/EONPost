@@ -4,7 +4,7 @@
 
 **技术选型**　VTK 负责非结构网格读写、插值、剖切和流线。PyVista 提供 Python 过滤器和三维窗口。EONPost 负责分片所有权、流固域筛选、单元积分、统计与模态分析。批处理不需要启动图形界面、PETSc 或 ParaView。
 
-[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [DMD 对照实验](docs/dmd.md) · [Mac 桌面版](macOS/README.md) · [算例生成器](eonpost/demo.py)
+[方法与文献](docs/methods.md) · [验证与复现](docs/validation.md) · [网格收敛](docs/taylor-green.md) · [DMD 对照实验](docs/dmd.md) · [Mac 桌面版](macOS/README.md)
 
 ## 安装
 
@@ -44,6 +44,8 @@ eonpost analyze out/demo/input/bend/bend.pvd -o out/residual \
 eonpost verify out/residual --against out/demo/input/bend/bend.pvd
 ```
 
+可另用 `eonpost benchmark -o out/tgv` 运行 [Taylor–Green 衰减涡](docs/taylor-green.md)。这个算例有解析速度、压力、涡量、Q 和 DMD 衰减率，能区分网格误差与模态截断误差。
+
 ## 分析已有流场
 
 ```bash
@@ -79,6 +81,8 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 - `--verify` 在发布前读回原始快照和导出量，失败则不保留残缺结果。结果写入 `summary.json` 中的 `verification` 及报告的“计算说明”。事后可随时用 `eonpost verify 结果目录` 做[只读复核](docs/validation.md#对自己的分析结果做复核)，指定 `--against 原始索引` 再核对原始输入。
 
 ## 文件与物理含义
+
+分析目录的数值文件均使用 SI 单位。参考域最长边小于 1 m 时，报告将长度、体积、流量、动能和功率换算成 mm、mL、mL/s、mJ 和 mW。报告内单独下载的曲线 CSV 使用图上的单位，列名注明单位。
 
 | 文件 | 内容 |
 |---|---|
