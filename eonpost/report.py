@@ -180,7 +180,7 @@ def _charts(root, model, spectrum, sections, dynamics):
                 ]
             )
         out["sections"] = by_id
-    for key in ("cycles", "phases"):
+    for key in ("cycles", "phases", "pod_holdout", "pod_holdout_ranks"):
         path = root / (key + ".csv")
         if path.exists():
             with path.open(encoding="utf-8", newline="") as f:
@@ -224,6 +224,8 @@ def write_report(
             "total_pressure_rms_Pa",
             "coherent_pressure_rms_Pa",
             "residual_pressure_rms_Pa",
+            "pod_holdout_signal_rms_m_s",
+            "pod_holdout_error_rms_m_s",
         ]
         for prefix in ("total_", "residual_"):
             keys += [

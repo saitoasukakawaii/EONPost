@@ -159,6 +159,27 @@ def analyze_time(root: Path, first, entries, data, plan, opts, summary, progress
             "POD energy does not match integrated variance",
         )
         modal_files(root, grid, stats, model)
+        if not opts.dmd or opts.center != opts.dmd_center:
+            gram = None
+        split = opts.holdout(plan)
+        if split is not None:
+            from .holdout import evaluate, export
+
+            progress(0.76, "用前段训练 POD，核对后段投影误差")
+            projection = evaluate(
+                data,
+                mass,
+                split,
+                n_modes=opts.modes,
+                budget_mb=opts.tile_mb,
+                mean_path=root / "pod_training_mean.npy",
+            )
+            export(root, grid, projection)
+            summary["pod_holdout"] = projection.report()
+            del projection
+            summary["notes"].append(
+                "留出检验另用前段快照计算均值和 POD 基底，投影时使用后段实测速度。它衡量基底的表示能力，不能解释为预测精度。"
+            )
     if opts.spod:
         progress(0.79, "计算分块频谱与 SPOD")
         spectrum = spod(

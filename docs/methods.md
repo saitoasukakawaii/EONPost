@@ -93,6 +93,8 @@ with np.load(folder / "pod.npz", allow_pickle=False) as p:
     u = mean + np.einsum("j,jni->ni", p["coefficients"][i, :k], p["modes"][:k])
 ```
 
+训练窗以外的表示能力可用[后续周期投影检验](pod-holdout.md)评估。训练和检验各自计算时间积分权重，检验只使用训练均值与训练基底。
+
 ## 4. Welch 与 SPOD
 
 参考 [Towne 等 2018](https://arxiv.org/abs/1708.04393)、[Schmidt 与 Colonius 2020](https://doi.org/10.2514/1.J058809) 和 [SciPy Welch](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html)。严格要求均匀采样，不补帧。使用周期 Hann 窗 $h$、长度 $L$、重叠 $\lfloor L/2\rfloor$，至少两个完整分段。先减去 POD 选用的基准，各段不再单独去趋势。尾部不足一段的样本未纳入该段。分辨率为 $1/(L\Delta t)$。

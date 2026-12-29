@@ -231,11 +231,23 @@ struct Inspector: View {
                                     }
                                 }
                                 Group {
-                                    if !settings.period.isEmpty {
+                                    if settings.hasPeriod {
                                         Picker("中心化",selection:$settings.phase) {
                                             Text("时间均值").tag(false)
                                             Text("相位均值").tag(true)
                                         }.pickerStyle(.segmented)
+                                    }
+                                    if settings.modes > 0 && d.frames >= 3 {
+                                        Toggle("POD 留出检验",isOn:$settings.holdout)
+                                        if settings.holdout {
+                                            if settings.hasPeriod {
+                                                Stepper("留出末尾 \(settings.holdoutCycles) 拍",value:$settings.holdoutCycles,in:1...max(1,d.frames/2-1))
+                                            } else {
+                                                Stepper("留出末尾 \(settings.holdoutFrames) 帧",value:$settings.holdoutFrames,in:1...max(1,d.frames-2))
+                                            }
+                                            Text(settings.hasPeriod && settings.phase ? "前段至少需要两拍。用后段实测速度检验投影误差。" : "前段另建基底，保留全时窗 POD 结果。")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                     Toggle(settings.modes > 0 ? "SPOD 与系数频谱" : "独立 SPOD",isOn:$settings.spectrum)
                                     if settings.spectrum {
@@ -298,7 +310,7 @@ struct Inspector: View {
                             Toggle("EONStudio 静态视图",isOn:$settings.studio)
                             if d.frames > 1 {
                                 Toggle("逐帧瞬时场",isOn:$settings.series)
-                                if !settings.period.isEmpty { Toggle("逐相位统计场",isOn:$settings.phaseFields) }
+                                if settings.hasPeriod { Toggle("逐相位统计场",isOn:$settings.phaseFields) }
                                 if settings.modes > 0 { Toggle("POD 重构序列",isOn:$settings.reconstruction) }
                             }
                         }

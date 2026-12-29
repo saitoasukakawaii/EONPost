@@ -129,7 +129,10 @@ def test_demo_cli(tmp_path, monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["case"]["pod_rank"] == result["pod"]["rank"] == 3
     assert result["pod"]["relative_reconstruction_error"] < 1e-13
+    assert result["pod_holdout"]["test_relative_error"] < 1e-12
     q = payload(out / "analysis")
+    assert len(q["charts"]["pod_holdout_ranks"]) == 4
+    assert len(q["charts"]["pod_holdout"]) == 8
     assert q["summary"]["spod"]["selected_frequency_Hz"] == pytest.approx(1.25)
     assert len(q["charts"]["sections"]) == 3 and len(q["charts"]["coefficients"]) == 3
 

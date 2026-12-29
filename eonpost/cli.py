@@ -66,6 +66,21 @@ def parser():
         help="POD 与 SPOD 减去时间均值或各相位均值",
     )
     a.add_argument("--modes", type=int, default=6, help="保留 POD 阶数，0 仅关闭 POD")
+    holdout = a.add_mutually_exclusive_group()
+    holdout.add_argument(
+        "--pod-holdout-cycles",
+        type=int,
+        default=0,
+        metavar="N",
+        help="另用前段训练 POD，留出最后 N 个完整周期检验投影误差",
+    )
+    holdout.add_argument(
+        "--pod-holdout-frames",
+        type=int,
+        default=0,
+        metavar="N",
+        help="未指定周期时，留出最后 N 帧检验 POD 投影误差",
+    )
     a.add_argument("--lumped", action="store_true", help="使用行和集总质量，默认一致质量")
     a.add_argument("--spod", type=int, metavar="LENGTH", help="SPOD 和 Welch 每段样本数")
     a.add_argument("--frequency", type=float, help="导出最邻近频点的 SPOD 模态，Hz")
@@ -175,6 +190,7 @@ def main(argv=None):
                     vascular_map=str(case / "vascular.map"),
                     wall_faces=(str(case / "wall_faces.csv"),),
                     budget=True,
+                    pod_holdout_cycles=1,
                     spod=2 * truth["phases"],
                     dmd=12,
                     dmd_delays=4,
@@ -187,8 +203,15 @@ def main(argv=None):
                 require(
                     summary["pod"]["rank"] == truth["pod_rank"], "unexpected synthetic POD rank"
                 )
+                require(
+                    summary["pod_holdout"]["test_relative_error"] < 1e-10,
+                    "synthetic final cycle should lie in the training POD subspace",
+                )
                 result = dict(
-                    report=str(output / "analysis/report.html"), case=truth, pod=summary["pod"]
+                    report=str(output / "analysis/report.html"),
+                    case=truth,
+                    pod=summary["pod"],
+                    pod_holdout=summary["pod_holdout"],
                 )
         elif action == "benchmark":
             from .benchmark import benchmark
@@ -230,7 +253,15 @@ def main(argv=None):
                 frames=summary["frames"],
                 **{
                     k: summary[k]
-                    for k in ("fluctuations", "pod", "spod", "dmd", "verification", "notes")
+                    for k in (
+                        "fluctuations",
+                        "pod",
+                        "pod_holdout",
+                        "spod",
+                        "dmd",
+                        "verification",
+                        "notes",
+                    )
                     if k in summary
                 },
             )

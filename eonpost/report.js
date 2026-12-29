@@ -2,7 +2,8 @@
 (() => {
 const $ = id => document.getElementById(id);
 const D = JSON.parse($("records").textContent), S = D.summary, H = D.timeline, C = D.charts;
-const T = H.map(r=>r.time_s), U = S.fluctuations, P = S.pod, B = S.spod;
+const T = H.map(r=>r.time_s), U = S.fluctuations, P = S.pod, B = S.spod, A = S.pod_holdout;
+const tinyProjection=A?.test_relative_error!=null&&A.test_relative_error<1e-12;
 // Keep one display scale for the entire time record, including CSV downloads.
 const bounds = S.mesh.reference_bounds_m;
 const smallDomain = Math.max(...bounds[1].map((x,i)=>x-bounds[0][i])) < 1;
@@ -34,6 +35,8 @@ const download=(url,name)=>{
   document.body.append(link);link.click();link.remove();
 };
 const fields = {
+  pod_holdout_error_rms_m_s:["留出段投影误差 RMS","m/s"],
+  pod_holdout_signal_rms_m_s:["留出段相对训练均值的速度 RMS","m/s"],
   speed_m_s:["速度模","m/s"],pressure:["压力","Pa"],Q_s2_inv:["Q 判据","s⁻²",1],
   lambda2_s2_inv:["λ₂ 判据","s⁻²",1],lambda_ci_s_inv:["旋转强度 λci","s⁻¹"],
   vorticity_magnitude_s_inv:["涡量模","s⁻¹"],helicity_m_s2:["螺旋度密度","m/s²",1],
@@ -70,7 +73,7 @@ for(const [prefix,label] of [["residual_","跨拍残差"],["total_","总波动"]
     component(prefix+"barycentric",i,3,label+" · "+(i+1)+" 分量权重","比值",0,prefix+"anisotropy_valid");
   }
 }
-const labels = {flow:"瞬时流场",stats:"波动与湍流",pod:"POD",spod:"SPOD",dmd:"DMD",wall:"壁面剪切",sections:"截面波形"};
+const labels = {flow:"瞬时流场",stats:"波动与湍流",pod:"POD",holdout:"POD 检验",spod:"SPOD",dmd:"DMD",wall:"壁面剪切",sections:"截面波形"};
 let tab="flow",kind="cut",field="speed_m_s",trace="",frame=D.peak,mode=0,band=0;
 let dynamic=Math.max(0,C.dmd?.findIndex(r=>r.frequency_Hz>0)??0),sample=0;
 const moving=()=>["pod","dmd"].includes(tab)&&field.startsWith("motion");
@@ -79,7 +82,7 @@ const cursor=()=>moving()?sample:indices.indexOf(frame);
 const motionAxis=()=>"XYZ".indexOf(field.slice(-1));
 let section=Object.keys(C.sections||{})[0],clock=null,chartData=null,lastPointer=null;
 const axes = [[1,2,0],[0,2,1],[0,1,2]][D.normal], axis="XYZ"[D.normal];
-const catalog = ["flow",...(D.stats?["stats"]:[]),...(P?.retained_modes?["pod"]:[]),
+const catalog = ["flow",...(D.stats?["stats"]:[]),...(P?.retained_modes?["pod"]:[]),...(A?["holdout"]:[]),
   ...(B?.retained_modes?["spod"]:[]),...(C.dmd?.length?["dmd"]:[]),...(D.wall?["wall"]:[]),...(C.sections?["sections"]:[])];
 $("title").textContent=S.name;
 document.title=S.name+" · EON Post";
@@ -110,7 +113,7 @@ function array(raw,integer=false){
   const a=integer?new Uint32Array(bytes.buffer):new Float32Array(bytes.buffer);
   cache.set(raw,a);return a;
 }
-const pair=()=>tab==="wall"?{shell:D.wall}:["pod","spod","dmd","stats"].includes(tab)?D.stats:D.flow[frame];
+const pair=()=>tab==="wall"?{shell:D.wall}:["pod","spod","dmd","stats","holdout"].includes(tab)?D.stats:D.flow[frame];
 function currentMesh(){
   if(kind==="paths") return D.paths;
   return pair()[kind]||pair().shell;
@@ -206,7 +209,7 @@ function draw(){
   $("scale").style.background="linear-gradient(90deg,"+palette().join(",")+")";
   $("min").textContent=number(lo);$("max").textContent=number(hi);$("unit").textContent=unit;
   const info=$("viewInfo");info.replaceChildren(dom("strong","",label));
-  const timeLabel=tab==="wall"?stamp(S.wall.start_s)+" – "+stamp(S.wall.end_s):tab==="pod"?"POD  "+(mode+1):tab==="dmd"?"DMD  "+(dynamic+1)+"  ·  "+number(C.dmd[dynamic].frequency_Hz)+" Hz":tab==="spod"?number(B.selected_frequency_Hz)+" Hz  ·  第 "+(band+1)+" 阶":tab==="stats"?"参考构形":stamp(T[frame]);
+  const timeLabel=tab==="wall"?stamp(S.wall.start_s)+" – "+stamp(S.wall.end_s):tab==="pod"?"POD  "+(mode+1):tab==="dmd"?"DMD  "+(dynamic+1)+"  ·  "+number(C.dmd[dynamic].frequency_Hz)+" Hz":tab==="spod"?number(B.selected_frequency_Hz)+" Hz  ·  第 "+(band+1)+" 阶":tab==="stats"?"参考构形":tab==="holdout"?stamp(A.test_s[0])+" – "+stamp(A.test_s[1])+"  ·  "+A.retained_modes+" 阶":stamp(T[frame]);
   info.append(dom("span","",timeLabel+(moving()?"  ·  "+stamp(C.t[sample]):"")));
   const step=lines?2:3;
   $("orientation").textContent=kind==="cut"?axis+" = "+number(D.center[D.normal]*units.lengthScale)+" "+units.length:lines?"瞬时流线":"外表面";
@@ -420,6 +423,21 @@ function sidebar(){
       btn.onclick=()=>{mode=i;sidebar();plot();draw();};list.append(btn);
     });
     b.append(dom("div","hint","线性占比 · 数值秩 "+P.rank+" · 正交误差 "+number(P.gram_max_error,3)));
+  }else if(tab==="holdout"){
+    const a=card("后段投影误差",A.retained_modes+" 阶");
+    big(a,number(A.test_rms_m_s,5),"m/s","留出段速度误差 RMS");
+    metric(a,"训练段误差 RMS",number(A.train_rms_m_s,5),"m/s");
+    metric(a,"训练段相对误差",pct(A.train_relative_error));
+    metric(a,"留出段相对误差",pct(A.test_relative_error));
+    metric(a,"留出段信号 RMS",number(A.test_signal_rms_m_s,5),"m/s");
+    if(tinyProjection)a.append(dom("p","","相对误差小于 10⁻¹²，默认显示信号。误差图单独缩放，可能放大数值舍入。"));
+    const b=card("时窗划分",A.center==="phase"?"训练段相位均值":"训练段时间均值");
+    const windowText=times=>times.map(t=>number(t,5)).join(" – ");
+    metric(b,"训练 · "+A.training_samples+" 帧",windowText(A.training_s),"s");
+    metric(b,"留出 · "+A.test_samples+" 帧",windowText(A.test_s),"s");
+    if(A.test_cycles)metric(b,"周期数 · 训练 / 留出",A.training_cycles+" / "+A.test_cycles);
+    metric(b,"训练数值秩",A.training_rank);
+    b.append(dom("p","","参考构形上的节点图显示留出段时间 RMS。全域数值按质量矩阵积分。信号为零时不计算相对误差。"));
   }else if(tab==="spod"){
     const a=card("频域模态","SPOD");
     big(a,number(B.selected_frequency_Hz),"Hz","空间模态导出频点");
@@ -480,6 +498,19 @@ function traces(){
   const add=(key,name,unit,values,x=T,at=frame)=>{
     if(values?.some(v=>v!=null)) all.push({key,name,unit,x,y:values,at});
   };
+  if(tab==="holdout"){
+    const ranks=C.pod_holdout_ranks,frames=C.pod_holdout;
+    const addRanks=(key,label,unit,column,scale)=>{
+      const series=k=>ranks.map(r=>r[k+"_"+column]==null?null:r[k+"_"+column]*scale);
+      const y=series("test"),train=series("train");
+      if(y.some(v=>v!=null))all.push({key,name:label,unit,x:ranks.map(r=>r.rank),y,at:ranks.length-1,train});
+    };
+    addRanks("rank_rms","各阶投影误差 RMS","m/s","rms_m_s",1);
+    addRanks("rank_relative","各阶相对误差","%","relative_error",100);
+    add("test_error","留出段逐帧误差 RMS","m/s",frames.map(r=>r.error_rms_m_s),frames.map(r=>r.time_s),frames.length-1);
+    add("test_signal","留出段逐帧信号 RMS","m/s",frames.map(r=>r.signal_rms_m_s),frames.map(r=>r.time_s),frames.length-1);
+    return all;
+  }
   if(tab==="pod"){
     add("coefficient","第 "+(mode+1)+" 阶时间系数","m⁵ᐟ²/s",C.coefficients[mode],C.t,sample);
     return all;
@@ -538,16 +569,17 @@ function traces(){
 }
 function plot(){
   const list=traces(),spec=tab==="spod";
-  $("trend").hidden=list.length===0||list[0].x.length<2;
+  $("trend").hidden=list.length===0||(tab!=="holdout"&&list[0].x.length<2);
   if($("trend").hidden)return;
   const rec=list.find(d=>d.key===trace)||list[0];trace=rec.key;
   setOptions($("trace"),list.map(d=>[d.key,d.name]),trace);
   $("trace").hidden=list.length===1;
-  const {x,y,at}=rec,valid=y.filter(v=>v!=null);
+  const {x,y,at,train}=rec,valid=y.concat(train||[]).filter(v=>v!=null);
   $("chartTitle").textContent=rec.name+"  ·  "+rec.unit;
   const playback=tab==="flow"||tab==="sections"||moving();
   const phaseAxis=trace.startsWith("phase_"),running=["accumulated","change","adjacent"].includes(trace);
-  $("chartNote").textContent=spec?"频率 / Hz · 标记为导出频点":moving()?
+  $("chartNote").textContent=train?
+    "横轴为保留阶数 · 0 阶仅用均值 · 绿实线为留出段，蓝虚线为训练段":spec?"频率 / Hz · 标记为导出频点":moving()?
     "时间 / s · 点击曲线查看该时刻的单模态速度贡献":playback?
     "时间 / s · "+x.length+" 个样本，"+indices.length+" 帧三维预览，点击曲线定位最近预览帧":
     trace==="trailing"?"保留时窗的起点 / s · 固定末端，只剩一拍时无跨拍统计":
@@ -564,7 +596,8 @@ function plot(){
   // apparent slope with four identical labels.
   const size=Math.max(Math.abs(lo),Math.abs(hi));
   if(hi-lo<=1e-4*size){lo-=size*.05||1;hi+=size*.05||1;}
-  const px=v=>L+(w-L-R)*(v-x[0])/(x.at(-1)-x[0]),py=v=>base-(base-top)*(v-lo)/(hi-lo);
+  if(tab==="holdout"){lo=0;hi=size?size*1.04:1;}
+  const px=v=>x.length===1?(L+w-R)/2:L+(w-L-R)*(v-x[0])/(x.at(-1)-x[0]),py=v=>base-(base-top)*(v-lo)/(hi-lo);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   const shape=(tag,attr,text)=>{
     const node=document.createElementNS(svg.namespaceURI,tag);
@@ -576,24 +609,31 @@ function plot(){
     shape("line",{x1:L,y1:pos,x2:w-R,y2:pos,stroke:"#e4ebef"});
     shape("text",{x:L-10,y:pos+4,"text-anchor":"end"},number(value,4));
   }
-  const n=Math.max(3,Math.floor((w-L-R)/95));
+  const ticks=Math.max(3,Math.floor((w-L-R)/95));
+  const n=x.length===1?0:train?Math.min(ticks,x.length-1):ticks;
   for(let j=0;j<=n;j++){
-    const v=x[0]+(x.at(-1)-x[0])*j/n;
+    const step=x[0]+(x.at(-1)-x[0])*j/(n||1),v=train?Math.round(step):step;
     shape("text",{x:px(v),y:h-3,"text-anchor":"middle"},number(v,4));
   }
   if(lo<0&&hi>0)shape("line",{x1:L,y1:py(0),x2:w-R,y2:py(0),stroke:"#a3b6c3","stroke-dasharray":"3 3"});
-  let d="",move=true;
-  y.forEach((v,j)=>{if(v==null){move=true;return;}d+=(move?"M":"L")+px(x[j])+" "+py(v);move=false;});
-  shape("path",{d,fill:"none",stroke:"#087e76","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":2.15});
-  if(running) y.forEach((v,i)=>{if(v!=null)shape("circle",{cx:px(x[i]),cy:py(v),r:3,fill:"#087e76"});});
+  const drawCurve=(values,color,dashed)=>{
+    let d="",move=true;
+    values.forEach((v,j)=>{if(v==null){move=true;return;}d+=(move?"M":"L")+px(x[j])+" "+py(v);move=false;});
+    if(!d)return;
+    shape("path",{d,fill:"none",stroke:color,"stroke-dasharray":dashed?"5 4":"none","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":dashed?1.7:2.15});
+    if(running||train||x.length===1) values.forEach((v,i)=>{if(v!=null)shape("circle",{cx:px(x[i]),cy:py(v),r:dashed?1.8:3,fill:color});});
+  };
+  drawCurve(y,"#087e76",false);
+  if(train)drawCurve(train,"#3353a0",true);
   const line=shape("line",{y1:top-2,y2:base,stroke:"#35768a","stroke-dasharray":"3 3"});
   const point=shape("circle",{r:4.5,stroke:"white","stroke-width":2,fill:"#006a62"});
   const text=shape("text",{y:12,class:"dataLabel"});
   const mark=i=>{
     const p=px(x[i]);line.setAttribute("x1",p);line.setAttribute("x2",p);
     point.setAttribute("cx",p);point.setAttribute("cy",y[i]==null?base:py(y[i]));point.style.display=y[i]==null?"none":"";
-    text.textContent=number(x[i],5)+(spec?" Hz":" s")+"   ·   "+number(y[i],5)+" "+rec.unit;
-    text.setAttribute("x",Math.min(Math.max(p,w<460?w/2:148),w<460?w/2:w-148));text.setAttribute("text-anchor","middle");
+    text.textContent=train?x[i]+" 阶  ·  留出 "+number(y[i],4)+"  ·  训练 "+number(train[i],4)+" "+rec.unit:
+      number(x[i],5)+(spec?" Hz":" s")+"   ·   "+number(y[i],5)+" "+rec.unit;
+    text.setAttribute("x",Math.min(Math.max(p,w<460?w/2:164),w<460?w/2:w-164));text.setAttribute("text-anchor","middle");
   };
   mark(at);root.replaceChildren(svg);
   const atEvent=e=>x[0]+(x.at(-1)-x[0])*(e.clientX-root.getBoundingClientRect().left-L)/(w-L-R);
@@ -607,8 +647,9 @@ function plot(){
 }
 $("trace").onchange=()=>{trace=$("trace").value;plot();};
 $("csv").onclick=()=>{
-  const {x,y,key,unit}=chartData;
-  const text=[(tab==="spod"?"frequency_Hz":key.startsWith("phase_")?"phase_offset_s":"time_s")+","+key+"_"+unit,...x.map((v,i)=>v+","+(y[i]??""))].join("\n");
+  const {x,y,key,unit,train}=chartData;
+  const text=train?["rank,test_"+key+"_"+unit+",train_"+key+"_"+unit,...x.map((v,i)=>[v,y[i],train[i]].join(","))].join("\n"):
+    [(tab==="spod"?"frequency_Hz":key.startsWith("phase_")?"phase_offset_s":"time_s")+","+key+"_"+unit,...x.map((v,i)=>v+","+(y[i]??""))].join("\n");
   const url=URL.createObjectURL(new Blob(["\uFEFF"+text],{type:"text/csv;charset=utf-8"}));
   download(url,"eonpost-"+tab+"-"+key+".csv");setTimeout(()=>URL.revokeObjectURL(url),60000);
 };
@@ -647,7 +688,7 @@ function setup(){
   const list=tab==="pod"?[["amp","模态 RMS 幅值"],...Array.from("XYZ",k=>[k,k+" 分量"]),...motion]:
     tab==="dmd"?[["amp","复模态幅值"],...motion]:
     tab==="spod"?[["amplitude","复模态幅值"]]:
-    Object.keys(fields).filter(k=>(components[k]?.source||k) in currentMesh().p||k in currentMesh().c).map(k=>[k,fields[k][0]]);
+    Object.keys(fields).filter(k=>k.startsWith("pod_holdout_")===(tab==="holdout")&&((components[k]?.source||k) in currentMesh().p||k in currentMesh().c)).map(k=>[k,fields[k][0]]);
   setOptions($("field"),list,field);field=$("field").value;
   $("field").disabled=list.length===1;
   $("readout").hidden=true;
@@ -656,11 +697,11 @@ function setup(){
 function activate(value){
   pause();tab=value;trace="";kind="cut";
   if(tab==="pod"||tab==="dmd")sample=Math.min(frame,C.t.length-1);
-  field=["pod","dmd"].includes(tab)?"amp":tab==="wall"?"TAWSS_Pa":tab==="stats"?(S.sampling.phases?"residual_k_m2_s2":"total_k_m2_s2"):"speed_m_s";
+  field=tab==="holdout"?(tinyProjection?"pod_holdout_signal_rms_m_s":"pod_holdout_error_rms_m_s"):["pod","dmd"].includes(tab)?"amp":tab==="wall"?"TAWSS_Pa":tab==="stats"?(S.sampling.phases?"residual_k_m2_s2":"total_k_m2_s2"):"speed_m_s";
   for(const b of $("tabs").children){
     b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",b.dataset.tab===tab);
   }
-  const msg=tab==="pod"?"模态按参考质量内积归一化。RMS 幅值为模态矢量的模乘对应特征值的平方根。":
+  const msg=tab==="holdout"?"前段数据独立确定均值和基底，后段使用真实速度作正交投影。该检验衡量基底的表示能力，不能据此推断预测精度。":tab==="pod"?"模态按参考质量内积归一化。RMS 幅值为模态矢量的模乘对应特征值的平方根。":
     tab==="spod"?"空间图显示选定频点的归一化复模态，能谱由所有重叠段估计。":
     tab==="dmd"?"单模态速度取该阶系数与空间模态乘积的实部，不含共轭伙伴。增长率依赖截断秩和时窗，不能单独判定流动稳定性。":
     tab==="wall"?"壁面量由速度梯度重新积分。极小剪切区域请结合有效面积、网格及时间步复核。":

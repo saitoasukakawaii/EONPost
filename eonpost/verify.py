@@ -6,8 +6,10 @@ covariances and reduced-order models. No file path in summary.json is executed.
 
 import csv
 import json
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryFile
 from zipfile import BadZipFile
 
 import numpy as np
@@ -555,10 +557,19 @@ def _integrals(frame, row):
         )
 
 
-def _observations(root, meta, history, last, final, against, plan, stats, mass, models, checks):
+def _observations(
+    root, meta, history, last, final, against, plan, stats, mass, models, checks, stack
+):
     """Stream the observations in physical time, independently of the temporal Gram."""
     options = meta["options"]
     times = _column(history, "time_s")
+    holdout = None
+    enabled = bool(options.get("pod_holdout_frames") or options.get("pod_holdout_cycles"))
+    require(enabled == ("pod_holdout" in meta), "holdout options and summary differ")
+    if enabled:
+        from .verify_holdout import HoldoutAudit
+
+        holdout = HoldoutAudit(root, meta, plan, stats, mass, checks)
     flow = _sequence(root / "flow/flow.pvd", times) if options["series"] else None
     reconstruction = (
         _sequence(root / "reconstruction/reconstruction.pvd", plan.times)
@@ -578,6 +589,8 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
         checks["comparison"] = "exports only"
         return
     checks["frames_read_back"] = len(seq)
+    if holdout:
+        holdout.begin(stack.enter_context(TemporaryFile()))
     if plan is None:
         frame = read_frame(seq[0].path, **names)
         _match(last, frame)
@@ -619,6 +632,8 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
             continue  # repeated phase endpoint is retained only for interval diagnostics
         weight = plan.weights[i]
         u = frame.velocity
+        if holdout:
+            holdout.observe(i, u)
         scale = max(scale, _max(u))
         du = u - mean
         bias += weight * du
@@ -683,6 +698,8 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
             stats["total_pressure_rms_Pa"] ** 2,
             atol=1e-24 * p_scale**2,
         )
+    if holdout:
+        holdout.finish(checks)
     for kind, (loss, total) in losses.items():
         metric = "relative_reconstruction_error" if kind == "pod" else "fit_relative_error"
         expected = meta[kind][metric]
@@ -773,7 +790,10 @@ def _verify(root, against):
         if options["phase_fields"]:
             _phase_fields(root, grid, final.mesh, plan, models)
             checks["phase_grids"] = plan.phases
-    _observations(root, meta, history, last, final, against, plan, grid, mass, models, checks)
+    with ExitStack() as stack:
+        _observations(
+            root, meta, history, last, final, against, plan, grid, mass, models, checks, stack
+        )
     return dict(verified=True, **checks)
 
 

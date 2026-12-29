@@ -74,6 +74,7 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 
 - `--period` 用于严格匹配每拍的相位网格，至少需要两个完整周期。相位数由实际时间戳决定。开始与终止时刻重复同一相位时，统计剔除末端的重复样本，区间积分保留末帧。
 - `--center time` 为默认的去时间均值 POD 和 SPOD。`--center phase` 分析跨拍残差，需指定周期。`--modes 0` 关闭普通 POD。可独立使用 `--modes 0 --spod 80`，避免形成全时域 POD 相关矩阵。
+- `--pod-holdout-cycles 1` 另用前段训练基底、留出末拍检验。无周期时可改用 `--pod-holdout-frames 20`。在报告的“POD 检验”对比训练与留出投影误差、查看节点误差图。参见[方法、文件和八组对照](docs/pod-holdout.md)。
 - `--spod 80` 使用 80 点周期 Hann 窗、半窗重叠，必须等时间间隔且至少两段。`--frequency` 指定导出模态的目标频率，默认选非零频率中第一阶功率最大的频点。
 - `--dmd 12` 在等间隔数据上运行精确 DMD，源快照秩上限为 12。默认原始速度，`--dmd-center time` 和 `--dmd-center phase` 分别去除整段和相位均值。`--dmd-delays 4` 用相邻四帧构造一个延迟状态。DMD 系数没有正交能量占比的含义，需检查单步与全时窗误差。
 - `--series` 另存逐帧派生场。`--probe X Y Z` 可重复，采样固定空间位置，域外值留空。`--no-report` 适合仅需机器读取结果的批任务。单帧输入只计算瞬时量。

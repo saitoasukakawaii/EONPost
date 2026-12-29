@@ -56,6 +56,18 @@ class Options:
     report: bool = True
     verify: bool = False
     name: str | None = None
+    pod_holdout_cycles: int = 0
+    pod_holdout_frames: int = 0
+
+    def holdout(self, plan):
+        if not (self.pod_holdout_frames or self.pod_holdout_cycles):
+            return None
+        from .holdout import partition
+
+        require(self.modes > 0, "POD holdout requires --modes > 0")
+        return partition(
+            plan, frames=self.pod_holdout_frames, cycles=self.pod_holdout_cycles, center=self.center
+        )
 
     def selection(self, source):
         return entries(source, self.start, self.end, self.stride)
@@ -95,6 +107,7 @@ class Options:
         )
         require(self.wall_faces or self.wall_start is None, "--wall-start requires --wall-faces")
         if len(items) == 1:
+            self.holdout(None)
             require(
                 not (
                     self.period is not None
@@ -109,6 +122,7 @@ class Options:
             )
             return None
         plan = sampling([e.time for e in items], period=self.period, weighting=self.weighting)
+        self.holdout(plan)
         if self.dmd is not None:
             require(
                 isinstance(self.dmd, int) and self.dmd > 0 and plan.count >= 3,
@@ -252,6 +266,9 @@ def _write_studio(root, grid, summary):
     if "mean_velocity_m_s" in grid.point_data:
         fields["平均速度 · 模 (m/s)"] = grid["mean_speed_m_s"]
         fields["总波动能 (m²/s²)"] = grid["total_k_m2_s2"]
+        if "pod_holdout" in summary:
+            fields["POD 留出误差 RMS (m/s)"] = grid["pod_holdout_error_rms_m_s"]
+            fields["POD 留出信号 RMS (m/s)"] = grid["pod_holdout_signal_rms_m_s"]
         if "residual_k_m2_s2" in grid.point_data:
             fields["跨拍残差能 (m²/s²)"] = grid["residual_k_m2_s2"]
             fields["相干波动能 (m²/s²)"] = grid["coherent_k_m2_s2"]

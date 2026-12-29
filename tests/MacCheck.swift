@@ -104,6 +104,19 @@ struct MacCheck {
               rank == 1 else { throw Problem("Phase run failed") }
         guard try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.verification.verified") as? Bool == true
               else { throw Problem("Source readback failed") }
+        guard try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.verification.pod_holdout_test_frames") as? Int == 24
+              else { throw Problem("Held-out cycle not verified") }
+        _ = try await web.evaluateJavaScript("document.querySelector('[data-tab=holdout]').click()")
+        try await snapshot("holdout")
+        _ = try await web.evaluateJavaScript("document.querySelector('#csv').click()")
+        let holdoutCSV = target.appendingPathComponent("eonpost-holdout-rank_rms.csv")
+        for _ in 0..<100 {
+            if fm.fileExists(atPath:holdoutCSV.path) { break }
+            try await Task.sleep(for:.milliseconds(60))
+        }
+        let table = try String(contentsOf:holdoutCSV,encoding:.utf8).split(separator:"\n")
+        guard table.count == 3, table[0].contains("rank,test_rank_rms_m/s,train_rank_rms_m/s"),
+              table[2].hasPrefix("1,") else { throw Problem("Held-out rank CSV download failed") }
         _ = try await web.evaluateJavaScript("document.querySelector('[data-tab=pod]').click()")
         try await snapshot("result")
 
