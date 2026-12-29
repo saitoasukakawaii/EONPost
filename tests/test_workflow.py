@@ -133,6 +133,11 @@ def test_demo_cli(tmp_path, monkeypatch, capsys):
     q = payload(out / "analysis")
     assert len(q["charts"]["pod_holdout_ranks"]) == 4
     assert len(q["charts"]["pod_holdout"]) == 8
+    assert len(q["charts"]["probes"]) == 2
+    first = q["charts"]["probes"][0]
+    assert len(first["history"]) == 33 and first["stats"]["samples"] == 32
+    assert len(first["spectrum"]["total"]) == 9
+    assert q["summary"]["verification"]["probe_observations"] == 66
     assert q["summary"]["spod"]["selected_frequency_Hz"] == pytest.approx(1.25)
     assert len(q["charts"]["sections"]) == 3 and len(q["charts"]["coefficients"]) == 3
 

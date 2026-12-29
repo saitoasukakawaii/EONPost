@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .model import finite, require
+from .model import ARITY, finite, require
 from .output import _triangles, save_grid, table
 
 
@@ -44,6 +44,74 @@ def _point(value):
     return p
 
 
+def _volume_samples(xyz, grid):
+    """Require a convex interpolation stencil for the supported linear elements."""
+    import pyvista as pv
+    from vtkmodules.vtkCommonCore import reference, vtkIdList
+    from vtkmodules.vtkCommonDataModel import (
+        vtkDataSetAttributes,
+        vtkGenericCell,
+        vtkStaticCellLocator,
+    )
+
+    locator = vtkStaticCellLocator()
+    locator.SetDataSet(grid)
+    locator.BuildLocator()
+    result = pv.PolyData(xyz)
+    nodes = grid.GetPointData()
+    output = result.GetPointData()
+    output.InterpolateAllocate(nodes, len(xyz))
+    owner = np.full(len(xyz), -1, dtype=np.int64)
+    cell, candidates = vtkGenericCell(), vtkIdList()
+    coords, weights = [0.0] * 3, [0.0] * max(ARITY.values())
+    tol = 128 * np.finfo(float).eps
+
+    def stencil():
+        w = weights[: cell.GetNumberOfPoints()]
+        if not np.isfinite(w).all() or min(w) < -tol or abs(sum(w) - 1) > tol:
+            return None
+        w = np.maximum(w, 0.0)
+        return w / w.sum()
+
+    for i, x in enumerate(xyz):
+        index = locator.FindCell(x, 0.0, cell, coords, weights)
+        w = stencil() if index >= 0 else None
+        if index >= 0 and w is None:
+            # VTK may accept small negative barycentric weights even when
+            # tol2 == 0. A different cell across the same face may contain x.
+            locator.FindCellsWithinBounds(np.repeat(x, 2), candidates)
+            for j in range(candidates.GetNumberOfIds()):
+                other = candidates.GetId(j)
+                if other == index:
+                    continue
+                grid.GetCell(other, cell)
+                if (
+                    cell.EvaluatePosition(
+                        x, [0.0] * 3, reference(0), coords, reference(0.0), weights
+                    )
+                    == 1
+                ):
+                    w = stencil()
+                    if w is not None:
+                        index = other
+                        break
+        if w is None:
+            output.NullData(i)
+        else:
+            owner[i] = index
+            output.InterpolatePoint(nodes, i, cell.GetPointIds(), w)
+    valid = owner >= 0
+    for key, values in grid.cell_data.items():
+        if key not in result.point_data and key != "vtkGhostType":
+            a = np.zeros((len(xyz), *values.shape[1:]), dtype=values.dtype)
+            a[valid] = values[owner[valid]]
+            result.point_data[key] = a
+    result.point_data["vtkValidPointMask"] = valid.astype(np.uint8)
+    result.point_data["vtkGhostType"] = (~valid).astype(np.uint8) * vtkDataSetAttributes.HIDDENPOINT
+    result.cell_data["vtkGhostType"] = (~valid).astype(np.uint8) * vtkDataSetAttributes.HIDDENCELL
+    return result
+
+
 def sample(points, grid):
     import pyvista as pv
 
@@ -51,9 +119,15 @@ def sample(points, grid):
     require(
         xyz.ndim == 2 and xyz.shape[1] == 3 and len(xyz) > 0, "expected n × 3 probe coordinates"
     )
-    values = pv.PolyData(xyz).sample(
-        _for_interpolation(grid), locator="static_cell", snap_to_closest_point=False
-    )
+    source = _for_interpolation(grid)
+    if (
+        grid.IsA("vtkUnstructuredGrid")
+        and grid.n_cells
+        and set(np.unique(grid.celltypes)) <= ARITY.keys()
+    ):
+        values = _volume_samples(xyz, source)
+    else:
+        values = pv.PolyData(xyz).sample(source, locator="static_cell", snap_to_closest_point=False)
     return _finish_interpolation(values)
 
 

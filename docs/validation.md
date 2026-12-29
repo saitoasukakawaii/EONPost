@@ -154,6 +154,8 @@ eonpost analyze case/elastic.pvd --start .82 --end 4 --period .8 \
 pvpython --disable-registry scripts/verify_paraview.py out/check-arch
 ```
 
+对于同时启用 `--series` 和 `--probe` 的多帧四面体算例，脚本用 ParaView 逐帧读取当前网格，筛选包围盒，再直接求解重心坐标。它不调用 EONPost 的定位器。弓部、双腔、并行 HDF5 分别核对 320、160、6 条观测，三分量速度、速度模和压力合计 2,430 个值。速度最大绝对差为 5.55×10⁻¹⁷ m/s，压力为 1.82×10⁻¹² Pa。改变副本中的单个压力值后，脚本定位到相应探针和时刻。
+
 ### 审查中固定下来的回归条件
 
 1. 流固联合输出中只使用流体单元实际引用的节点。当前坐标已含位移，瞬时体积和壁面计算不重复加位移。

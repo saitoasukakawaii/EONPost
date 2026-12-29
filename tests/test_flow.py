@@ -4,6 +4,7 @@ import pytest
 from eonpost.fem import inner, mass_matrix, rule
 from eonpost.flow import analyze_frame, invariants
 from eonpost.model import Frame, Mesh
+from eonpost.query import probe_rows
 
 
 def test_rotation_and_helicity(swirl):
@@ -72,6 +73,14 @@ def test_mixed_reference_rules(kind, x, volume):
     linear = np.array([[1.0, 2, 3], [-5, 2, 1], [1, -2, 3]])
     u = x @ linear.T + np.array([2, -2, 1])
     f = Frame(mesh, x, u, None, False, 1, n)
+    point = x.mean(axis=0)
+    reading = next(probe_rows(0.0, f, [point]))
+    assert reading["valid"] and reading["pressure_Pa"] is None
+    np.testing.assert_allclose(
+        [reading[f"velocity_{c}_m_s"] for c in "xyz"],
+        point @ linear.T + np.array([2, -2, 1]),
+        atol=1e-12,
+    )
     z = analyze_frame(f, density=1.0)
     np.testing.assert_allclose(z.cells["gradient_s_inv"][0], linear, atol=5e-14)
     assert z.summary["volume_m3"] == pytest.approx(volume)

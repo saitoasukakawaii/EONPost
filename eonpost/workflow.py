@@ -58,6 +58,7 @@ class Options:
     name: str | None = None
     pod_holdout_cycles: int = 0
     pod_holdout_frames: int = 0
+    probe_welch: int | None = None
 
     def holdout(self, plan):
         if not (self.pod_holdout_frames or self.pod_holdout_cycles):
@@ -91,6 +92,10 @@ class Options:
                 "invalid probe coordinates",
             )
         require(isinstance(self.modes, int) and self.modes >= 0, "mode count must be nonnegative")
+        if self.probe_welch is not None:
+            require(
+                self.probes and len(items) > 1, "--probe-welch requires --probe and a time series"
+            )
         require(np.isfinite(self.tile_mb) and self.tile_mb > 0, "invalid tile memory")
         require(self.center in ("time", "phase"), "unknown POD center")
         require(
@@ -123,6 +128,13 @@ class Options:
             return None
         plan = sampling([e.time for e in items], period=self.period, weighting=self.weighting)
         self.holdout(plan)
+        if self.probe_welch is not None:
+            plan.uniform_dt()
+            n = self.probe_welch
+            require(
+                isinstance(n, int) and n >= 4 and 2 * n - n // 2 <= plan.count,
+                "probe Welch requires two overlapping segments of length ≥ 4",
+            )
         if self.dmd is not None:
             require(
                 isinstance(self.dmd, int) and self.dmd > 0 and plan.count >= 3,
@@ -391,6 +403,17 @@ def run(source, output, opts=Options(), *, progress: Callable = lambda fraction,
             table(root / "regions.csv", regions)
             table(root / "sections.csv", sections)
             table(root / "probes.csv", probes)
+            if probes and plan is not None:
+                from .probes import analyze_probes
+
+                record = analyze_probes(
+                    root, probes, plan, opts.probes, first.pressure is not None, opts.probe_welch
+                )
+                summary["probes"] = record
+                if record["complete"] < len(opts.probes):
+                    summary["notes"].append(
+                        "部分固定探针离开流体域。统计窗内有缺测的探针只保留时间历程与覆盖率，不插值、不补零。"
+                    )
             if wall:
                 summary["wall"] = wall.report()
                 table(root / "wall.csv", wall.rows())

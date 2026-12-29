@@ -280,6 +280,18 @@ struct Inspector: View {
                                 }
                             }
                         }
+                        Divider()
+                        DisclosureGroup("固定空间探针") {
+                            VStack(alignment:.leading,spacing:8) {
+                                Text("每行一个 X Y Z 坐标，单位为米。域外读数留空。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                TextField("例如 0 0 0.033",text:$settings.probeText,axis:.vertical)
+                                    .textFieldStyle(.roundedBorder).lineLimit(1...5)
+                                if d.frames > 1 && !settings.probeText.isEmpty {
+                                    row("Welch 窗长",$settings.probeWindow,"帧","不计算频谱")
+                                }
+                            }.padding(.top,5)
+                        }
                         if d.mesh.tet && d.mesh.node_identity == "mesh_node_id" {
                             Divider()
                             section("血管分析",icon:"point.3.connected.trianglepath.dotted") {

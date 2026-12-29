@@ -115,6 +115,12 @@ def parser():
         metavar=("X", "Y", "Z"),
         help="固定位置探针，米，可重复",
     )
+    a.add_argument(
+        "--probe-welch",
+        type=int,
+        metavar="LENGTH",
+        help="固定探针 Welch 谱的分段帧数，需等时间间隔和至少两段",
+    )
     a.add_argument("--studio", action="store_true", help="同时输出 EONStudio 的 result.eonview")
     a.add_argument("--no-report", action="store_false", dest="report", help="仅生成数值结果")
     a.add_argument("--verify", action="store_true", help="发布前逐帧读回原始快照，核对导出数据")
@@ -191,6 +197,8 @@ def main(argv=None):
                     wall_faces=(str(case / "wall_faces.csv"),),
                     budget=True,
                     pod_holdout_cycles=1,
+                    probes=((0.0, 0.0, 0.033), (0.003, 0.0, 0.032)),
+                    probe_welch=2 * truth["phases"],
                     spod=2 * truth["phases"],
                     dmd=12,
                     dmd_delays=4,
@@ -257,6 +265,7 @@ def main(argv=None):
                         "fluctuations",
                         "pod",
                         "pod_holdout",
+                        "probes",
                         "spod",
                         "dmd",
                         "verification",

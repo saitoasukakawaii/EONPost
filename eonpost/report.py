@@ -142,8 +142,41 @@ class Preview:
             )
 
 
+def _probe_charts(root):
+    """Only preview a bounded number of probes. All CSV records are retained."""
+    output = {}
+    for file, key in (
+        ("probes", "history"),
+        ("probe_statistics", "stats"),
+        ("probe_spectra", "spectrum"),
+    ):
+        path = root / (file + ".csv")
+        if not path.exists():
+            continue
+        with path.open(encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                j = int(row["probe"])
+                if j > 64:
+                    continue
+                target = output.setdefault(j, dict(history=[], spectrum={}))
+                data = {
+                    k: float(v) if v else None
+                    for k, v in row.items()
+                    if k not in {"part", "status", "probe"}
+                }
+                if key == "history":
+                    target[key].append(data)
+                elif key == "stats":
+                    target[key] = dict(data, status=row["status"])
+                else:
+                    target[key].setdefault(row["part"], []).append(data)
+    return list(output.values())
+
+
 def _charts(root, model, spectrum, sections, dynamics):
     out = {}
+    if (root / "probes.csv").exists():
+        out["probes"] = _probe_charts(root)
     if model is not None:
         out.update(
             t=model.plan.times.tolist(),

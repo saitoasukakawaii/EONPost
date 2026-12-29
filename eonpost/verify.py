@@ -564,6 +564,11 @@ def _observations(
     options = meta["options"]
     times = _column(history, "time_s")
     holdout = None
+    probes = None
+    if options.get("probes"):
+        from .verify_probes import ProbeAudit
+
+        probes = ProbeAudit(root, meta, times, plan, checks)
     enabled = bool(options.get("pod_holdout_frames") or options.get("pod_holdout_cycles"))
     require(enabled == ("pod_holdout" in meta), "holdout options and summary differ")
     if enabled:
@@ -593,6 +598,8 @@ def _observations(
         holdout.begin(stack.enter_context(TemporaryFile()))
     if plan is None:
         frame = read_frame(seq[0].path, **names)
+        if probes:
+            probes.observe(0, seq[0].time, frame, checks)
         _match(last, frame)
         if flow:
             raw = _grid(flow[0].path)
@@ -618,6 +625,8 @@ def _observations(
     scale = p_scale = 0.0
     for i, item in enumerate(seq):
         frame = read_frame(item.path, **names)
+        if probes:
+            probes.observe(i, item.time, frame, checks)
         _integrals(frame, history[i])
         # Exported VTK files always store canonical IDs even for input that
         # used the file-order fallback. Check the actual arrays in both cases.

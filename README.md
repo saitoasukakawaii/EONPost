@@ -36,6 +36,8 @@ eonpost demo -o out/demo
 
 ![弯管样例的 POD 模态、能量占比和时间系数](docs/bend.png)
 
+在“POD 检验”页比较前 3 拍训练误差和末拍投影误差。在“固定探针”页切换管心与偏心位置，比较同一坐标的速度、压力和 Welch 谱。详见[固定探针与采样覆盖率](docs/probes.md)。
+
 用同一份输入复核跨拍残差和速度重构。
 
 ```bash
@@ -97,6 +99,8 @@ eonpost analyze case/elastic.pvd -o out/cycles \
 | `dmd.csv`、`dmd.npz` | 复特征值、有符号频率、增长率、拟合系数与复模态。保留共轭对，另在 `analysis.vtu` 输出实部、虚部与模幅 |
 | `reconstruction/reconstruction.pvd` | 各实际网格上的原始速度、截断重构与误差 |
 | `regions.csv`、`sections.csv`、`probes.csv` | 按 V/S 映射划分的区域、定向截面空间及相对通量、几何扫掠量与可选探针 |
+| `probe_statistics.csv`、`probe_spectra.csv` | 固定坐标的有效覆盖率、速度与压力波动，`--probe-welch L` 另存分段长度为 L 的单边谱 |
+| `pod_training.npz`、`pod_training_mean.npy`、`pod_holdout*.csv` | 前段训练的独立基底与均值，逐阶及逐帧检验结果 |
 | `wall.vtp`、`wall.csv` | 末帧壁面切向牵引、TAWSS、OSI、RRT、参考面积和有效性标记 |
 
 `eonpost view out/arch/analysis.vtu --field total_k_m2_s2 --slice y` 可打开 PyVista 切面窗口。带有图形上下文的系统可追加 `--screenshot view.png`。灰色表示该量无定义。VTK 文件也可在 ParaView 中加载，需同时使用该量的有效性标记。

@@ -47,6 +47,7 @@ struct Settings {
     var studio = true, series = false, uniform = false, lumped = false, verify = false
     var vascular = false, wall = false, spectrum = false
     var map = "", faces: [String] = []
+    var probeText = "", probeWindow = ""
     var name = ""
 
     init() {}
@@ -64,6 +65,10 @@ struct Settings {
         dmd = demo
         verify = demo
         holdout = demo
+        if demo {
+            probeText = "0 0 0.033\n0.003 0 0.032"
+            probeWindow = segment
+        }
         delays = demo ? 4 : 1
         wallStart = number(h.wall_start)
         map = h.vascular_map ?? ""
@@ -93,7 +98,20 @@ struct Settings {
             args += ["--vascular-map", map]
         }
         if verify { args.append("--verify") }
+        let points = probeText.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        for (i,line) in points.enumerated() {
+            if line.allSatisfy({ $0.isWhitespace }) { continue }
+            let fields = line.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "，" }).map(String.init)
+            guard fields.count == 3,fields.allSatisfy({ Double($0)?.isFinite == true }) else {
+                throw Problem("探针第 \(i+1) 行需要三个有限坐标，单位为米。")
+            }
+            args.append("--probe")
+            args.append(contentsOf: fields)
+        }
         guard data.frames > 1 else { return args }
+        if !probeText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            try value(probeWindow,"probe-welch","探针分段帧数",integral:true)
+        }
         try value(start,"start","起始时间",positive:false)
         try value(end,"end","截止时间",positive:false)
         try value(period,"period","周期")

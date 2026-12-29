@@ -100,6 +100,103 @@ def temporal(folder, series, summary):
     return results
 
 
+def probes(folder, series, summary):
+    """Compare probe values using explicit barycentric coordinates in current Tet4 cells."""
+    import numpy as np
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    from vtkmodules.vtkCommonDataModel import vtkDataObject
+
+    points = np.asarray(summary["options"]["probes"], dtype=float)
+    pressure = summary["mesh"]["pressure"]
+    with (folder / "probes.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    times = list(series.TimestepValues)
+    ensure(len(rows) == len(times) * len(points), "bad probe record count")
+    observed = 0
+    errors = {}
+
+    def compare(name, value, key):
+        expected = float(row[name])
+        ensure(
+            math.isfinite(expected) and math.isclose(expected, value, rel_tol=2e-10, abs_tol=1e-12),
+            f"probe {j + 1} at {t} s: {name} differs",
+        )
+        errors[key] = max(errors.get(key, 0.0), abs(float(value) - expected))
+
+    for i, t in enumerate(times):
+        series.UpdatePipeline(time=t)
+        data = servermanager.Fetch(series)
+        ensure(
+            data.GetInformation().Get(vtkDataObject.DATA_TIME_STEP()) == t, "unexpected probe time"
+        )
+        cells = data.GetCells()
+        ensure(
+            data.IsHomogeneous() and data.GetCellType(0) == 10, "probe reference needs only Tet4"
+        )
+        tet = vtk_to_numpy(cells.GetConnectivityArray()).reshape(-1, 4)
+        xyz = vtk_to_numpy(data.GetPoints().GetData())
+        fields = data.GetPointData()
+        u = vtk_to_numpy(fields.GetArray("velocity"))
+        if pressure:
+            p = vtk_to_numpy(fields.GetArray("pressure"))
+        # A small candidate set removes any dependency on vtkProbeFilter's
+        # inside/outside tolerance and on the ordering of neighboring cells.
+        lower, upper = xyz[tet].min(axis=1), xyz[tet].max(axis=1)
+        for j, point in enumerate(points):
+            row = rows[i * len(points) + j]
+            ensure(
+                int(row["probe"]) == j + 1 and float(row["time_s"]) == t, "probe ordering differs"
+            )
+            ensure(
+                np.array_equal([float(row[k + "_m"]) for k in "xyz"], point),
+                "probe position differs",
+            )
+            candidates = tet[np.all((lower <= point) & (point <= upper), axis=1)]
+            valid = []
+            if len(candidates):
+                x = xyz[candidates]
+                matrix = (x[:, 1:] - x[:, :1]).transpose(0, 2, 1)
+                v = np.linalg.solve(matrix, (point - x[:, 0])[:, :, None])[:, :, 0]
+                weights = np.column_stack((1 - v.sum(axis=1), v))
+                valid = np.flatnonzero(np.min(weights, axis=1) >= -128 * np.finfo(float).eps)
+            ensure(
+                int(row["valid"]) == int(bool(len(valid))),
+                f"probe {j + 1} coverage differs at {t} s",
+            )
+            if not len(valid):
+                ensure(
+                    all(
+                        row[k] == ""
+                        for k in (
+                            "speed_m_s",
+                            "pressure_Pa",
+                            "velocity_x_m_s",
+                            "velocity_y_m_s",
+                            "velocity_z_m_s",
+                        )
+                    ),
+                    "invalid probe values must be blank",
+                )
+                continue
+            k = valid[0]
+            nodes = candidates[k]
+            velocity = weights[k] @ u[nodes]
+            for name, value in zip("xyz", velocity, strict=True):
+                compare("velocity_" + name + "_m_s", value, "velocity_m_s")
+            compare("speed_m_s", np.linalg.norm(velocity), "speed_m_s")
+            if pressure:
+                compare("pressure_Pa", weights[k] @ p[nodes], "pressure_Pa")
+            else:
+                ensure(not row["pressure_Pa"], "unexpected probe pressure")
+            observed += 1
+    return dict(
+        records=len(rows),
+        valid=observed,
+        compared=observed * (4 + int(pressure)),
+        absolute_errors=errors,
+    )
+
+
 def verify(root):
     folder = root.resolve(strict=True)
     summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
@@ -187,6 +284,8 @@ def verify(root):
             series = dataset(path, steps=steps)
             if name == "flow" and "sampling" in summary:
                 output["temporal"] = temporal(folder, series, summary)
+                if summary["options"].get("probes"):
+                    output["probes"] = probes(folder, series, summary)
             Delete(series)
     return output
 

@@ -135,3 +135,22 @@ def test_wall_mask_for_threshold_and_display(tmp_path, swirl, field, mask):
     assert np.isnan(plotted[field][0]) and plotted[field][1] == 0
     result = extract(wall, tmp_path, operation="threshold", field=field, value=0)
     assert result["cells"] == result["valid_input_cells"] == 3
+
+
+def test_oblique_face_does_not_extrapolate_or_hide_valid_neighbor(tmp_path, swirl):
+    # vtkTetra can return an "inside" status for slightly negative shape
+    # weights even with an explicitly zero locator tolerance.
+    outside = [0.6001, 0.2, 0.2]
+    face, miss = list(probe_rows(0.5, swirl, [[0.6, 0.2, 0.2], outside]))
+    assert face["valid"] and not miss["valid"] and miss["pressure_Pa"] is None
+    points = np.vstack([swirl.xyz, np.ones(3)])
+    grid = pv.UnstructuredGrid({10: np.array([[0, 1, 2, 3], [4, 1, 3, 2]])}, points)
+    grid.point_data["pressure"] = np.array([0.0, 0.0, 0.0, 0.0, 2.0])
+    grid.cell_data["region"] = np.array([13, 17])
+    out = extract(
+        grid, tmp_path, operation="line", origin=outside, end=[0.5999, 0.2, 0.2], samples=3
+    )
+    assert out["valid_samples"] == 3
+    result = pv.read(tmp_path / "line.vtp")
+    np.testing.assert_allclose(result["pressure"], [1.0e-4, 0.0, 0.0], atol=5e-15)
+    assert result["region"][0] == 17 and result["region"][2] == 13

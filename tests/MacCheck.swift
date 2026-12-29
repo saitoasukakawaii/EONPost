@@ -106,6 +106,14 @@ struct MacCheck {
               else { throw Problem("Source readback failed") }
         guard try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.verification.pod_holdout_test_frames") as? Int == 24
               else { throw Problem("Held-out cycle not verified") }
+        guard try await web.evaluateJavaScript("JSON.parse(document.getElementById('records').textContent).summary.verification.probe_observations") as? Int == 194
+              else { throw Problem("Fixed probes not verified") }
+        _ = try await web.evaluateJavaScript("document.querySelector('[data-tab=probes]').click()")
+        _ = try await web.evaluateJavaScript("document.querySelector('#trace').value='psd_total_k_psd_m2_s2_Hz'; document.querySelector('#trace').dispatchEvent(new Event('change'))")
+        guard try await web.evaluateJavaScript("document.querySelector('#chartNote').textContent.includes('Hz')") as? Bool == true else {
+            throw Problem("Probe spectrum not available")
+        }
+        try await snapshot("probe-psd")
         _ = try await web.evaluateJavaScript("document.querySelector('[data-tab=holdout]').click()")
         try await snapshot("holdout")
         _ = try await web.evaluateJavaScript("document.querySelector('#csv').click()")
