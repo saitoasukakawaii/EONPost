@@ -58,6 +58,11 @@ def test_verify_source_and_export_only(result, capsys):
     "file,column,expected",
     [
         ("pod_coefficients.csv", "a_001", "pod_001 CSV"),
+        ("pod_energy.csv", "cumulative_fraction", "POD cumulative"),
+        ("coefficient_psd.csv", "a_001", "Welch"),
+        ("dmd.csv", "coefficient_rms_m5_2_s", "DMD coefficient RMS"),
+        ("cycles.csv", "through_s", "cycle times"),
+        ("phases.csv", "weight", "phase weights"),
         ("wall.csv", "TAWSS_Pa", "wall.csv TAWSS"),
         ("energy.csv", "total_k_m2_s2", "time integral"),
         ("spod.csv", "trace_m5_s2_Hz", "SPOD trace"),
@@ -185,3 +190,51 @@ def test_mixed_grid_and_missing_input_ids(tmp_path):
     assert out["verification"]["frames_read_back"] == 3
     assert out["mesh"]["node_identity"] == "input_order"
     assert out["last_frame"]["mean_pressure_Pa"] == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize(
+    "field,pattern",
+    [
+        ("total_barycentric", "barycentric"),
+        ("total_rms_m_s", "RMS"),
+        ("pod_001_rms_m_s", "pod_001"),
+        ("spod_001_amplitude", "spod_001"),
+        ("dmd_001_amplitude", "dmd_001"),
+    ],
+)
+def test_changed_display_fields_are_detected(result, field, pattern):
+    _, target = result
+    path = target / "analysis.vtu"
+    a = pv.read(path)
+    if field.endswith("barycentric"):
+        # The sum and bounds still pass for an incorrect isotropic label.
+        a[field][np.argmax(a["total_k_m2_s2"])] = [0, 0, 1]
+    elif field == "total_rms_m_s":
+        a[field][:] *= -1
+    else:
+        a[field][0] += 1
+    save_grid(path, a)
+    with pytest.raises(ValueError, match=pattern):
+        verify(target)
+
+
+@pytest.mark.parametrize("series", ["flow", "phase", "reconstruction"])
+def test_wrong_vtu_time_in_collection_is_detected(tmp_path, swirl, series):
+    src = Collection(tmp_path, "input")
+    for i in range(5):
+        g = swirl.grid()
+        g.point_data["velocity"] = swirl.velocity + 0.01 * i
+        src.add(i, g)
+    src.close()
+    out = tmp_path / "out"
+    run(
+        src.path,
+        out,
+        Options(period=2, report=False, series=True, phase_fields=True, reconstruct=True),
+    )
+    path = entries(out / series / f"{series}.pvd")[1].path
+    grid = pv.read(path)
+    grid.field_data["TimeValue"] = [17.0]
+    save_grid(path, grid)
+    with pytest.raises(ValueError, match="timestamp"):
+        verify(out, against=src.path)

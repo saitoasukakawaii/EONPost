@@ -187,3 +187,14 @@ def test_xdmf_payload(tmp_path, swirl):
         h["Fields"] = h5py.SoftLink("/ActualFields")
     with pytest.raises(ValueError, match="nonlocal HDF5 group Fields"):
         read_frame(e.path)
+
+
+def test_small_time_window_does_not_include_neighbors(tmp_path, swirl):
+    series = Collection(tmp_path, "fast")
+    for t in [0, 1e-14, 2e-14, 4e-14]:
+        series.add(t, swirl.grid())
+    series.close()
+    window = entries(series.path, start=np.nextafter(1e-14, np.inf), end=2e-14)
+    assert [x.time for x in window] == [1e-14, 2e-14]
+    with pytest.raises(ValueError, match="time limits"):
+        entries(series.path, start=2e-14, end=1e-14)

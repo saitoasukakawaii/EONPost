@@ -100,8 +100,15 @@ def entries(source, start=None, end=None, stride=1) -> list[Entry]:
         len(t) and t[0] >= 0 and np.all(np.diff(t) > 0),
         "expected strictly increasing non-negative snapshot times",
     )
-    lo = -np.inf if start is None else start - 1e-12
-    hi = np.inf if end is None else end + 1e-12
+    require(start is None or end is None or start <= end, "reversed time limits")
+    # Tolerate rounding of decimal bounds without swallowing adjacent samples.
+    cap = 0.25 * np.min(np.diff(t), initial=np.inf)
+
+    def slack(value):
+        return min(cap, 64 * np.finfo(float).eps * abs(value))
+
+    lo = -np.inf if start is None else start - slack(start)
+    hi = np.inf if end is None else end + slack(end)
     result = [e for e in times if lo <= e.time <= hi][::stride]
     require(result, "empty time window")
     return result

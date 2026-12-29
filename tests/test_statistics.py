@@ -173,3 +173,12 @@ def test_reverse_innovation_preserves_quiet_tail_with_large_startup(tetra):
     np.testing.assert_allclose(
         [r["late_residual_k_m2_s2"] for r in phases], 1.25e-21, rtol=1e-13, atol=0
     )
+
+
+@pytest.mark.parametrize("step", [1e-14, 0.05, 1e3])
+def test_uniformity_is_independent_of_time_scale(step):
+    times = np.arange(8) * step
+    assert sampling(times).uniform_dt() == pytest.approx(step, abs=0.0)
+    times[3] += 0.25 * step
+    with pytest.raises(ValueError, match="uniform"):
+        sampling(times).uniform_dt()

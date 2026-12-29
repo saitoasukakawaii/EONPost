@@ -28,7 +28,7 @@ class Sampling:
     def uniform_dt(self):
         dt = np.diff(self.times)
         require(
-            np.allclose(dt, dt.mean(), rtol=1e-8, atol=1e-13),
+            np.allclose(dt, dt.mean(), rtol=1e-8, atol=0.0),
             "spectra require uniformly spaced snapshots, no implicit resampling",
         )
         return float(dt.mean())

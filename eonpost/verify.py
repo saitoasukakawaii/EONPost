@@ -144,6 +144,7 @@ def _statistics(grid, root, meta, plan):
         _check(part + " trace", cov.trace(axis1=1, axis2=2) / 2, p[k])
         if part == "coherent":
             continue
+        require(np.all(p[part + "_rms_m_s"] >= 0), part + " RMS is negative")
         _check(part + " RMS", p[part + "_rms_m_s"] ** 2, np.diagonal(cov, axis1=1, axis2=2))
         require(np.array_equal(valid, p[part + "_intensity_valid"]), part + " intensity mask")
         _check(
@@ -160,15 +161,27 @@ def _statistics(grid, root, meta, plan):
         )
         _check(part + " anisotropy weights", weights.sum(axis=1), np.ones(len(weights)))
         tensor = p[part + "_anisotropy"][positive].reshape(-1, 3, 3)
+        # Bounds and a unit sum alone cannot detect an incorrect but plausible
+        # position in the anisotropy triangle. Check against R directly.
+        l3, l2, l1 = np.linalg.eigvalsh(cov[positive] / (2 * p[k][positive, None, None])).T
+        _check(
+            part + " barycentric components",
+            weights,
+            np.column_stack([l1 - l2, 2 * (l2 - l3), 3 * l3]),
+        )
         _check(
             part + " anisotropy",
             (tensor + np.eye(3) / 3) * (2 * p[k][positive, None, None]),
             cov[positive],
         )
         if density is not None:
+            _check(part + " energy density", p[part + "_energy_density_J_m3"], density * p[k])
             _check(
                 part + " Reynolds stress", p[part + "_stress_Pa"].reshape(-1, 3, 3), -density * cov
             )
+    if "mean_pressure_Pa" in p:
+        for part in parts:
+            require(np.all(p[part + "_pressure_rms_Pa"] >= 0), part + " pressure RMS is negative")
     if plan.phases:
         _check(
             "integrated triple decomposition",
@@ -190,6 +203,17 @@ def _statistics(grid, root, meta, plan):
         _check("cycle residual", float(cycles[-1]["residual_k_m2_s2"]), stats["residual_k_m2_s2"])
         phases = _rows(root / "phases.csv", plan.phases)
         _check("phase grid", _column(phases, "phase_offset_s"), plan.offsets)
+        _check(
+            "phase weights", _column(phases, "weight"), plan.weights[: plan.phases] * plan.cycles
+        )
+        _check("phase numbers", _column(phases, "phase"), np.arange(1, plan.phases + 1), rtol=0)
+        _check("cycle numbers", _column(cycles, "cycles"), np.arange(1, plan.cycles + 1), rtol=0)
+        _check(
+            "cycle times",
+            _column(cycles, "through_s"),
+            plan.times[plan.phases - 1 :: plan.phases],
+            rtol=0,
+        )
         if "trailing_from_s" in cycles[0]:
             _check(
                 "trailing window times",
@@ -270,10 +294,25 @@ def _archive(root, grid, plan, kind, report, mass, checks):
             )
             rows = _rows(root / "pod_energy.csv", len(lam))
             _check("pod_energy.csv", _column(rows, "eigenvalue_m5_s2"), lam, rtol=0)
+            total = report["total_variance_m5_s2"]
+            require(total >= 0 and bool(total) == bool(len(lam)), "POD variance and rank differ")
+            fractions = np.minimum(lam / total, 1.0) if total else lam
+            _check("POD mode numbers", _column(rows, "mode"), np.arange(1, len(lam) + 1), rtol=0)
+            _check(
+                "POD exported flags",
+                _column(rows, "exported"),
+                (np.arange(len(lam)) < count).astype(int),
+                rtol=0,
+            )
+            _check("POD energy fractions", _column(rows, "energy_fraction"), fractions)
+            _check(
+                "POD cumulative fractions",
+                _column(rows, "cumulative_fraction"),
+                np.minimum(fractions.cumsum(), 1.0),
+            )
             rows = _rows(root / "pod_coefficients.csv", plan.count)
             _check("POD CSV times", _column(rows, "time_s"), plan.times, rtol=0)
             _check("POD CSV weights", _column(rows, "weight"), plan.weights)
-            total = report["total_variance_m5_s2"]
             if total:
                 portion = lam[:count].sum() / total
                 _check("POD energy", portion, report["retained_fraction"])
@@ -296,6 +335,18 @@ def _archive(root, grid, plan, kind, report, mass, checks):
             )
             rows = _rows(root / "dmd.csv", count)
             dt = plan.uniform_dt()
+            _check("DMD mode numbers", _column(rows, "mode"), np.arange(1, count + 1), rtol=0)
+            _check("DMD modulus", _column(rows, "modulus"), abs(lam))
+            if count:
+                _check(
+                    "DMD frequency field", grid.field_data["DMD_frequency_Hz"], a["frequency_Hz"]
+                )
+                _check("DMD growth field", grid.field_data["DMD_growth_s_inv"], a["growth_s_inv"])
+                _check(
+                    "DMD residual",
+                    _column(rows, "eigen_residual").max(),
+                    report["max_eigen_residual"],
+                )
             _check(
                 "DMD eigenvalues",
                 _column(rows, "eigenvalue_real") + 1j * _column(rows, "eigenvalue_imag"),
@@ -311,19 +362,35 @@ def _archive(root, grid, plan, kind, report, mass, checks):
             _check(
                 "DMD exponential recurrence", coeff[1:], coeff[:-1] * lam, atol=1e-12 * _max(coeff)
             )
+            _check(
+                "DMD coefficient RMS",
+                _column(rows, "coefficient_rms_m5_2_s"),
+                np.sqrt(np.mean(abs(coeff) ** 2, axis=0)),
+            )
         for j, mode in enumerate(modes):
             name = f"{kind}_{j + 1:03d}"
             if kind == "pod":
                 _check(name + " CSV", _column(rows, f"a_{j + 1:03d}"), coeff[:, j], rtol=0)
                 _check(name, mode, grid[name], rtol=0)
+                _check(
+                    name + " RMS",
+                    grid[name + "_rms_m_s"],
+                    np.linalg.norm(mode, axis=1) * np.sqrt(lam[j]),
+                )
             else:
                 _check(name, mode, grid[name + "_real"] + 1j * grid[name + "_imag"], rtol=0)
+                _check(name + " amplitude", grid[name + "_amplitude"], np.linalg.norm(mode, axis=1))
         checks[kind + "_max_normalization_error"] = _spatial(modes, mass, kind)
     return report["center"], modes, coeff
 
 
-def _spod(root, grid, report, plan, mass, energy, checks):
+def _spod(root, grid, meta, plan, mass, energy, checks, pod):
+    report = meta["spod"]
     length = report["segment_length"]
+    require(
+        length == meta["options"]["spod"] and report["overlap_samples"] == length // 2,
+        "SPOD segment settings differ",
+    )
     rows = _rows(root / "spod.csv", length // 2 + 1)
     f = np.fft.rfftfreq(length, plan.uniform_dt())
     _check("SPOD frequency axis", _column(rows, "frequency_Hz"), f)
@@ -335,11 +402,38 @@ def _spod(root, grid, report, plan, mass, energy, checks):
     values = np.array([_column(rows, f"lambda_{j + 1:03d}") for j in range(report["blocks"])])
     require(np.all(values >= 0) and np.all(np.diff(values, axis=0) <= 0), "invalid SPOD spectrum")
     _check("SPOD trace", values.sum(axis=0), _column(rows, "trace_m5_s2_Hz"))
+    requested = meta["options"]["frequency"]
+    selected = (
+        np.argmin(abs(f - requested)) if requested is not None else 1 + values[0, 1:].argmax()
+    )
+    _check("SPOD frequency choice", report["selected_frequency_Hz"], f[selected])
+    _check("SPOD frequency spacing", report["frequency_resolution_Hz"], f[1])
+    require(
+        report["retained_modes"]
+        == min(meta["options"]["modes"] or 3, 3, np.count_nonzero(values[:, selected])),
+        "SPOD selected rank differs",
+    )
     integrated = f[1] * values.sum()
     _check("SPOD integral", integrated, report["total_windowed_variance_m5_s2"])
     hann = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(length) / length)
     windows = np.lib.stride_tricks.sliding_window_view(energy, length)[:: (length - length // 2)]
     require(len(windows) == report["blocks"], "SPOD block count")
+    if pod and len(pod[1]):
+        # Rebuild the one-sided Welch periodograms independently of scipy.signal.
+        spectra = _rows(root / "coefficient_psd.csv", len(f))
+        _check("Welch frequencies", _column(spectra, "frequency_Hz"), f)
+        for j, series in enumerate(pod[2].T, 1):
+            samples = np.lib.stride_tricks.sliding_window_view(series, length)[
+                :: (length - length // 2)
+            ]
+            psd = (
+                (abs(np.fft.rfft(samples * hann)) ** 2).mean(axis=0)
+                * plan.uniform_dt()
+                / (hann @ hann)
+            )
+            psd[1 : (length + 1) // 2] *= 2
+            _check(f"Welch PSD a_{j:03d}", _column(spectra, f"a_{j:03d}"), psd)
+        checks["welch_spectra"] = len(pod[1])
     target = 2 * mass.sum() * np.mean(np.average(windows, axis=1, weights=hann**2))
     _check("SPOD Parseval", integrated, target, rtol=1e-8)
     checks["spod_parseval_relative_error"] = (
@@ -348,6 +442,8 @@ def _spod(root, grid, report, plan, mass, energy, checks):
     if report["retained_modes"]:
         keys = [f"spod_{j + 1:03d}" for j in range(report["retained_modes"])]
         modes = np.array([grid[k + "_real"] + 1j * grid[k + "_imag"] for k in keys])
+        for name, mode in zip(keys, modes, strict=True):
+            _check(name + " amplitude", grid[name + "_amplitude"], np.linalg.norm(mode, axis=1))
         checks["spod_max_normalization_error"] = _spatial(modes, mass, "spod")
 
 
@@ -374,6 +470,7 @@ def _phase_fields(root, grid, mesh, plan, models):
     scale = p_scale = 0.0
     for j, entry in enumerate(seq):
         phase = _grid(entry.path)
+        _check("phase timestamp", phase.field_data["TimeValue"], [entry.time], rtol=0)
         _identity(phase, mesh)
         _check("phase reference coordinates", phase.points, grid.points, rtol=0)
         a = phase["mean_velocity_m_s"]
@@ -405,6 +502,18 @@ def _match(grid, frame):
     _identity(grid, frame.mesh)
     _check("current coordinates", grid.points, frame.xyz)
     _check("original velocity", grid["velocity"], frame.velocity, rtol=0)
+    _check("speed", grid["speed_m_s"], np.linalg.norm(frame.velocity, axis=1))
+    require(
+        ("pressure" in grid.point_data) == (frame.pressure is not None), "pressure presence differs"
+    )
+    require(("mesh_displacement" in grid.point_data) == frame.ale, "mesh motion presence differs")
+    if frame.ale:
+        _check(
+            "mesh displacement",
+            grid["mesh_displacement"],
+            frame.xyz - frame.mesh.reference,
+            atol=1e-14 * _max(frame.xyz),
+        )
     if frame.pressure is not None:
         _check("original pressure", grid["pressure"], frame.pressure, rtol=0)
 
@@ -472,6 +581,10 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
     if plan is None:
         frame = read_frame(seq[0].path, **names)
         _match(last, frame)
+        if flow:
+            raw = _grid(flow[0].path)
+            _check("flow timestamp", raw.field_data["TimeValue"], [flow[0].time], rtol=0)
+            _match(raw, frame)
         _integrals(frame, history[0])
         return
     mean = stats["mean_velocity_m_s"]
@@ -498,8 +611,10 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
         final.check(replace(frame, mesh=replace(frame.mesh, native_ids=final.mesh.native_ids)))
         if i == len(times) - 1:
             _match(last, frame)
-        if flow is not None and seq is not flow:
-            _match(_grid(flow[i].path), frame)
+        if flow is not None:
+            raw = _grid(flow[i].path)
+            _check("flow timestamp", raw.field_data["TimeValue"], [flow[i].time], rtol=0)
+            _match(raw, frame)
         if i >= plan.count:
             continue  # repeated phase endpoint is retained only for interval diagnostics
         weight = plan.weights[i]
@@ -523,7 +638,19 @@ def _observations(root, meta, history, last, final, against, plan, stats, mass, 
             losses[kind] += w * np.array([norm2(target - prediction), norm2(target)])
             if kind == "pod" and reconstruction:
                 restored = _grid(reconstruction[i].path)
+                _check(
+                    "reconstruction timestamp",
+                    restored.field_data["TimeValue"],
+                    [item.time],
+                    rtol=0,
+                )
                 _match(restored, frame)
+                for label in ("reconstructed", "residual"):
+                    _check(
+                        label + " speed",
+                        restored[label + "_speed_m_s"],
+                        np.linalg.norm(restored[label + "_velocity_m_s"], axis=1),
+                    )
                 _check(
                     "reconstructed velocity",
                     restored["reconstructed_velocity_m_s"],
@@ -590,7 +717,7 @@ def _verify(root, against):
             _check("history.csv " + key, float(history[-1][key]), value, rtol=0)
     last = _grid(root / "instantaneous.vtu")
     final = read_frame(root / "instantaneous.vtu")
-    _identity(last, final.mesh)
+    _match(last, final)
     require(
         last.n_points == checks["active_nodes"] and last.n_cells == meta["mesh"]["cells"],
         "mesh counts differ",
@@ -642,7 +769,7 @@ def _verify(root, against):
                 atol=1e-35,
             )
         if options["spod"]:
-            _spod(root, grid, meta["spod"], plan, mass, energy, checks)
+            _spod(root, grid, meta, plan, mass, energy, checks, models.get("pod"))
         if options["phase_fields"]:
             _phase_fields(root, grid, final.mesh, plan, models)
             checks["phase_grids"] = plan.phases
